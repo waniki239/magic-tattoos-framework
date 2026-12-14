@@ -4,6 +4,27 @@ All notable changes to Magic Tattoos Framework are documented here.
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/);
 versions are the Nexus release tags.
 
+## [v0.7.2] — unreleased
+
+### Fixed
+
+- **Stacked presets: wrong colours after load / re-apply on VMs that run
+  natives on the update thread (Open Papyrus).** The scratch *readers*
+  (`_g_condPluginId`, `_g_layerTint`, `_g_resolvePackId`, pulse / persist /
+  cool readers, ...) still built their StorageUtil keys from the script-level
+  `_scratchLoadedFor` at call time. A native call releases the script's
+  object lock while it runs; on the vanilla VM StorageUtil runs inline so the
+  window is negligible, but when every native is handed to the update thread
+  each read can wait for the next frame, and another fiber's
+  `_loadPresetToScratch` could rebind `_scratchLoadedFor` between two layer
+  reads. All `_getScratch*` / `_g_*` readers now take the preset name
+  (`nm`, default `""` = old behaviour), and the per-preset paths
+  (`_drawPresetOnActor`, slot compaction re-stamp, `AddAppliedPreset`
+  reservation, `evaluateTierForActor`, `_applyPresetTierChange`,
+  `_rosterAddOrUpdate`) pass it down. Transition duration and fade-on-death
+  for roster entries are read from the preset's scratch cache by name instead
+  of the shared `_s*` scalars. No cache format change.
+
 ## [v0.7.1] — unreleased
 
 ### Fixed

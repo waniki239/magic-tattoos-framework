@@ -2345,12 +2345,12 @@ Float[] Function _buildWaveformLUT(string name)
     return lut
 EndFunction
 
-Float[] Function _waveformLUTForTier(int tier, bool useScratch)
+Float[] Function _waveformLUTForTier(int tier, bool useScratch, string nm = "")
 {Resolve waveform name for a tier and return its LUT.}
     string name = ""
     if useScratch
         if _sArraysReady && tier >= 0
-            name = _getScratchWaveform(tier)
+            name = _getScratchWaveform(tier, nm)
         endif
     else
         name = GetCondWaveform(tier)
@@ -5733,7 +5733,7 @@ int Function _playerBaseLayers(string area)
     return maxL
 EndFunction
 
-int Function _computePresetReservedLayers(string area, bool useScratch)
+int Function _computePresetReservedLayers(string area, bool useScratch, string nm = "")
 {Reserved slot count for a preset (player cond* arrays or scratch). Same
  algorithm as _playerBaseLayers but reads from the generalized accessors
  so the same code works for NPC scratch and player cond* arrays. Caller
@@ -5748,8 +5748,8 @@ int Function _computePresetReservedLayers(string area, bool useScratch)
     int maxLayers = MAX_LAYERS_PER_SLOT()
     int s = 0
     while s <= MAX_CONDITIONS_CACHED()
-        string packId  = _g_resolvePackId(s, useScratch)
-        string entryId = _g_resolveEntryId(s, useScratch)
+        string packId  = _g_resolvePackId(s, useScratch, nm)
+        string entryId = _g_resolveEntryId(s, useScratch, nm)
         if packId != "" && packId != "<none>" && entryId != "" && GetPackArea(packId) == area
             int L = GetEntryLayerCount(packId, entryId)
             if L > maxL
@@ -5833,7 +5833,7 @@ function drawOverlayForActor(actor akTarget, int idx, bool useScratch, bool defe
     endwhile
 endFunction
 
-function _drawOverlayForActorAt(actor akTarget, int idx, bool useScratch, string area, int baseSlot, int reservedLayers, bool deferApply = false)
+function _drawOverlayForActorAt(actor akTarget, int idx, bool useScratch, string area, int baseSlot, int reservedLayers, bool deferApply = false, string nm = "")
 {Stamp the entry chosen by `idx` into [baseSlot, baseSlot+reservedLayers).
  Layers the entry doesn't use within that range get cleared so leftover
  textures don't bleed through after a tier change. Slots outside the
@@ -5872,8 +5872,8 @@ function _drawOverlayForActorAt(actor akTarget, int idx, bool useScratch, string
     endif
     bool isFemale = akTarget.GetLeveledActorBase().GetSex() as bool
 
-    string packId  = _g_resolvePackId(idx, useScratch)
-    string entryId = _g_resolveEntryId(idx, useScratch)
+    string packId  = _g_resolvePackId(idx, useScratch, nm)
+    string entryId = _g_resolveEntryId(idx, useScratch, nm)
 
     int maxLayers = MAX_LAYERS_PER_SLOT()
     int layerN = 0
@@ -5909,10 +5909,10 @@ function _drawOverlayForActorAt(actor akTarget, int idx, bool useScratch, string
     while i < layerN
         int lidx     = _layerIdx(idx, i)
         string tex   = GetEntryLayerTexture(packId, entryId, i)
-        int tint     = _g_layerTint(lidx, useScratch)
-        int emissive = _g_layerEmissive(lidx, useScratch)
-        float emMult = _g_layerEmissiveMult(lidx, useScratch)
-        float alpha  = (_g_layerAlpha(lidx, useScratch) as float) * 0.01
+        int tint     = _g_layerTint(lidx, useScratch, nm)
+        int emissive = _g_layerEmissive(lidx, useScratch, nm)
+        float emMult = _g_layerEmissiveMult(lidx, useScratch, nm)
+        float alpha  = (_g_layerAlpha(lidx, useScratch, nm) as float) * 0.01
         _applyOverlayDeferred(akTarget, isFemale, area, baseSlot + i, tex, tint, emissive, emMult, alpha)
         i += 1
     endwhile
@@ -6016,7 +6016,7 @@ function _drawPresetOnActor(actor target, string name, int tier, bool deferApply
         int base = _getActorPresetBase(target, name, area)
         int reserved = _getActorPresetLayers(target, name, area)
         if base >= 0 && reserved > 0
-            _drawOverlayForActorAt(target, tier, true, area, base, reserved, deferApply)
+            _drawOverlayForActorAt(target, tier, true, area, base, reserved, deferApply, name)
         endif
         p += 1
     endwhile
@@ -6128,7 +6128,7 @@ Function _compactAppliedPresets(Actor target)
                             tier = 0
                         endif
                         if _loadPresetToScratch(nmJ)
-                            _drawOverlayForActorAt(target, tier, true, area, floor, newReserved)
+                            _drawOverlayForActorAt(target, tier, true, area, floor, newReserved, false, nmJ)
                             ; Re-push roster entry for this preset at the new base.
                             ; Without this the actor would render but the
                             ; C++ roster (cleared in Step 1) stays empty
@@ -6752,7 +6752,7 @@ int Function AddAppliedPreset(Actor target, string name)
             ; another mod's).
             base = _findFirstFreeOverlaySlotNPC(target, area)
         endif
-        int want = _computePresetReservedLayers(area, true)
+        int want = _computePresetReservedLayers(area, true, name)
         wantAny += want
         int reserved = 0
         int free = total - base
@@ -7155,14 +7155,14 @@ EndFunction
 ; _scratchLoadedFor so swapping between presets doesn't blend backend slots.
 ; Existing saves don't have these keys yet; GetStringValue returns "" which
 ; reads as "empty slot" and evaluateTierForActor skips them safely.
-string Function _getScratchCondPluginId(int slot)
-    return StorageUtil.GetStringValue(None, "mtf.scratch.cond.pluginid." + _scratchLoadedFor + "." + slot, "")
+string Function _getScratchCondPluginId(int slot, string nm = "")
+    return StorageUtil.GetStringValue(None, "mtf.scratch.cond.pluginid." + _scratchNs(nm) + "." + slot, "")
 EndFunction
 Function _setScratchCondPluginId(string nm, int slot, string v)
     StorageUtil.SetStringValue(None, "mtf.scratch.cond.pluginid." + nm + "." + slot, v)
 EndFunction
-int Function _getScratchCondParam(int slot)
-    return StorageUtil.GetIntValue(None, "mtf.scratch.cond.param." + _scratchLoadedFor + "." + slot, 0)
+int Function _getScratchCondParam(int slot, string nm = "")
+    return StorageUtil.GetIntValue(None, "mtf.scratch.cond.param." + _scratchNs(nm) + "." + slot, 0)
 EndFunction
 Function _setScratchCondParam(string nm, int slot, int v)
     StorageUtil.SetIntValue(None, "mtf.scratch.cond.param." + nm + "." + slot, v)
@@ -7170,14 +7170,14 @@ EndFunction
 ; v0.2.9 string-id scratch accessors for menu cond params. Per-preset namespaced
 ; just like the int variants above. Read at eval time before calling
 ; plugin.checkCondition via _setEvalParamStr.
-string Function _getScratchCondParamStr(int slot)
-    return StorageUtil.GetStringValue(None, "mtf.scratch.cond.param." + _scratchLoadedFor + "." + slot + ".s", "")
+string Function _getScratchCondParamStr(int slot, string nm = "")
+    return StorageUtil.GetStringValue(None, "mtf.scratch.cond.param." + _scratchNs(nm) + "." + slot + ".s", "")
 EndFunction
 Function _setScratchCondParamStr(string nm, int slot, string v)
     StorageUtil.SetStringValue(None, "mtf.scratch.cond.param." + nm + "." + slot + ".s", v)
 EndFunction
-string Function _getScratchCondParam2Str(int slot)
-    return StorageUtil.GetStringValue(None, "mtf.scratch.cond.param2." + _scratchLoadedFor + "." + slot + ".s", "")
+string Function _getScratchCondParam2Str(int slot, string nm = "")
+    return StorageUtil.GetStringValue(None, "mtf.scratch.cond.param2." + _scratchNs(nm) + "." + slot + ".s", "")
 EndFunction
 Function _setScratchCondParam2Str(string nm, int slot, string v)
     StorageUtil.SetStringValue(None, "mtf.scratch.cond.param2." + nm + "." + slot + ".s", v)
@@ -7185,15 +7185,15 @@ EndFunction
 ; v0.2.9 per-slot display name (scratch path). Mirrors the cond.pluginid pattern;
 ; namespaced by _scratchLoadedFor so each preset keeps its own slot names. Read
 ; via _g_condName below (currently MCM-only consumer); written by cold load.
-string Function _getScratchCondName(int slot)
-    return StorageUtil.GetStringValue(None, "mtf.scratch.cond.name." + _scratchLoadedFor + "." + slot, "")
+string Function _getScratchCondName(int slot, string nm = "")
+    return StorageUtil.GetStringValue(None, "mtf.scratch.cond.name." + _scratchNs(nm) + "." + slot, "")
 EndFunction
 Function _setScratchCondName(string nm, int slot, string v)
     StorageUtil.SetStringValue(None, "mtf.scratch.cond.name." + nm + "." + slot, v)
 EndFunction
 
-float Function _getScratchPulsePause(int slot)
-    return StorageUtil.GetFloatValue(self, "mtf.scratch.pulse.pause." + _scratchLoadedFor + "." + slot, 0.0)
+float Function _getScratchPulsePause(int slot, string nm = "")
+    return StorageUtil.GetFloatValue(self, "mtf.scratch.pulse.pause." + _scratchNs(nm) + "." + slot, 0.0)
 EndFunction
 Function _setScratchPulsePause(string nm, int slot, float v)
     StorageUtil.SetFloatValue(self, "mtf.scratch.pulse.pause." + nm + "." + slot, v)
@@ -7269,8 +7269,8 @@ EndFunction
 ; embedded in the key), mirroring _set/_getScratchPulsePause. _scratchLoadedFor
 ; is the active scratch preset name; cold loads + cache hits set it before
 ; calling these.
-int Function _getScratchCoolMin(int slot)
-    return StorageUtil.GetIntValue(self, "mtf.scratch.cool.min." + _scratchLoadedFor + "." + slot, 0)
+int Function _getScratchCoolMin(int slot, string nm = "")
+    return StorageUtil.GetIntValue(self, "mtf.scratch.cool.min." + _scratchNs(nm) + "." + slot, 0)
 EndFunction
 Function _setScratchCoolMin(string nm, int slot, int v)
     StorageUtil.SetIntValue(self, "mtf.scratch.cool.min." + nm + "." + slot, v)
@@ -7284,68 +7284,68 @@ EndFunction
 ; removes the length-8 visual/pulse/persist cap on the scratch (NPC) path so
 ; every slot up to MAX_CONDITIONS() carries its own visual, pulse and persist.
 ; Layer keys carry a trailing .<L> for the per-slot layer index (0..maxL-1).
-string Function _getScratchCondPackId(int slot)
-    return StorageUtil.GetStringValue(None, "mtf.scratch.cond.packid." + _scratchLoadedFor + "." + slot, "")
+string Function _getScratchCondPackId(int slot, string nm = "")
+    return StorageUtil.GetStringValue(None, "mtf.scratch.cond.packid." + _scratchNs(nm) + "." + slot, "")
 EndFunction
 Function _setScratchCondPackId(string nm, int slot, string v)
     StorageUtil.SetStringValue(None, "mtf.scratch.cond.packid." + nm + "." + slot, v)
 EndFunction
-string Function _getScratchCondEntryId(int slot)
-    return StorageUtil.GetStringValue(None, "mtf.scratch.cond.entryid." + _scratchLoadedFor + "." + slot, "")
+string Function _getScratchCondEntryId(int slot, string nm = "")
+    return StorageUtil.GetStringValue(None, "mtf.scratch.cond.entryid." + _scratchNs(nm) + "." + slot, "")
 EndFunction
 Function _setScratchCondEntryId(string nm, int slot, string v)
     StorageUtil.SetStringValue(None, "mtf.scratch.cond.entryid." + nm + "." + slot, v)
 EndFunction
-int Function _getScratchPersistMin(int slot)
-    return StorageUtil.GetIntValue(None, "mtf.scratch.persistmin." + _scratchLoadedFor + "." + slot, 0)
+int Function _getScratchPersistMin(int slot, string nm = "")
+    return StorageUtil.GetIntValue(None, "mtf.scratch.persistmin." + _scratchNs(nm) + "." + slot, 0)
 EndFunction
 Function _setScratchPersistMin(string nm, int slot, int v)
     StorageUtil.SetIntValue(None, "mtf.scratch.persistmin." + nm + "." + slot, v)
 EndFunction
-int Function _getScratchAllowOverride(int slot)
-    return StorageUtil.GetIntValue(None, "mtf.scratch.allowoverride." + _scratchLoadedFor + "." + slot, 1)
+int Function _getScratchAllowOverride(int slot, string nm = "")
+    return StorageUtil.GetIntValue(None, "mtf.scratch.allowoverride." + _scratchNs(nm) + "." + slot, 1)
 EndFunction
 Function _setScratchAllowOverride(string nm, int slot, int v)
     StorageUtil.SetIntValue(None, "mtf.scratch.allowoverride." + nm + "." + slot, v)
 EndFunction
-float Function _getScratchPulseRate(int slot)
-    return StorageUtil.GetFloatValue(None, "mtf.scratch.pulse.rate." + _scratchLoadedFor + "." + slot, 0.0)
+float Function _getScratchPulseRate(int slot, string nm = "")
+    return StorageUtil.GetFloatValue(None, "mtf.scratch.pulse.rate." + _scratchNs(nm) + "." + slot, 0.0)
 EndFunction
 Function _setScratchPulseRate(string nm, int slot, float v)
     StorageUtil.SetFloatValue(None, "mtf.scratch.pulse.rate." + nm + "." + slot, v)
 EndFunction
-int Function _getScratchPulseDepth(int slot)
-    return StorageUtil.GetIntValue(None, "mtf.scratch.pulse.depth." + _scratchLoadedFor + "." + slot, 0)
+int Function _getScratchPulseDepth(int slot, string nm = "")
+    return StorageUtil.GetIntValue(None, "mtf.scratch.pulse.depth." + _scratchNs(nm) + "." + slot, 0)
 EndFunction
 Function _setScratchPulseDepth(string nm, int slot, int v)
     StorageUtil.SetIntValue(None, "mtf.scratch.pulse.depth." + nm + "." + slot, v)
 EndFunction
-string Function _getScratchWaveform(int slot)
-    return StorageUtil.GetStringValue(None, "mtf.scratch.pulse.waveform." + _scratchLoadedFor + "." + slot, "")
+string Function _getScratchWaveform(int slot, string nm = "")
+    return StorageUtil.GetStringValue(None, "mtf.scratch.pulse.waveform." + _scratchNs(nm) + "." + slot, "")
 EndFunction
 Function _setScratchWaveform(string nm, int slot, string v)
     StorageUtil.SetStringValue(None, "mtf.scratch.pulse.waveform." + nm + "." + slot, v)
 EndFunction
-int Function _getScratchLayerTint(int slot, int L)
-    return StorageUtil.GetIntValue(None, "mtf.scratch.layer.tint." + _scratchLoadedFor + "." + slot + "." + L, 16777215)
+int Function _getScratchLayerTint(int slot, int L, string nm = "")
+    return StorageUtil.GetIntValue(None, "mtf.scratch.layer.tint." + _scratchNs(nm) + "." + slot + "." + L, 16777215)
 EndFunction
 Function _setScratchLayerTint(string nm, int slot, int L, int v)
     StorageUtil.SetIntValue(None, "mtf.scratch.layer.tint." + nm + "." + slot + "." + L, v)
 EndFunction
-int Function _getScratchLayerEmissive(int slot, int L)
-    return StorageUtil.GetIntValue(None, "mtf.scratch.layer.emissive." + _scratchLoadedFor + "." + slot + "." + L, 16777215)
+int Function _getScratchLayerEmissive(int slot, int L, string nm = "")
+    return StorageUtil.GetIntValue(None, "mtf.scratch.layer.emissive." + _scratchNs(nm) + "." + slot + "." + L, 16777215)
 EndFunction
 Function _setScratchLayerEmissive(string nm, int slot, int L, int v)
     StorageUtil.SetIntValue(None, "mtf.scratch.layer.emissive." + nm + "." + slot + "." + L, v)
 EndFunction
-float Function _getScratchLayerEmissiveMult(int slot, int L)
-    return StorageUtil.GetFloatValue(None, "mtf.scratch.layer.emult." + _scratchLoadedFor + "." + slot + "." + L, 0.0)
+float Function _getScratchLayerEmissiveMult(int slot, int L, string nm = "")
+    return StorageUtil.GetFloatValue(None, "mtf.scratch.layer.emult." + _scratchNs(nm) + "." + slot + "." + L, 0.0)
 EndFunction
 Function _setScratchLayerEmissiveMult(string nm, int slot, int L, float v)
     StorageUtil.SetFloatValue(None, "mtf.scratch.layer.emult." + nm + "." + slot + "." + L, v)
 EndFunction
-int Function _getScratchLayerAlpha(int slot, int L)
-    return StorageUtil.GetIntValue(None, "mtf.scratch.layer.alpha." + _scratchLoadedFor + "." + slot + "." + L, 100)
+int Function _getScratchLayerAlpha(int slot, int L, string nm = "")
+    return StorageUtil.GetIntValue(None, "mtf.scratch.layer.alpha." + _scratchNs(nm) + "." + slot + "." + L, 100)
 EndFunction
 Function _setScratchLayerAlpha(string nm, int slot, int L, int v)
     StorageUtil.SetIntValue(None, "mtf.scratch.layer.alpha." + nm + "." + slot + "." + L, v)
@@ -7607,10 +7607,60 @@ string Function GetScratchLoadedFor()
     return _scratchLoadedFor
 EndFunction
 
+; v0.7.2: namespace for scratch reads. Readers take the preset name as a
+; stack-local parameter (nm) instead of reading the script-level
+; _scratchLoadedFor at call time. Every StorageUtil read is a native call,
+; and a native call releases this script's object lock while it runs. On
+; the vanilla VM that window is tiny (StorageUtil runs inline on the
+; tasklet), but on VMs that run every native on the update thread (Open
+; Papyrus) each read can wait for the next frame, and another fiber's
+; _loadPresetToScratch can rebind _scratchLoadedFor in between. A draw
+; would then read the next layer's colour from a different preset (the
+; "effects right, colours wrong" symptom). nm == "" keeps the old
+; behaviour for callers outside the per-preset paths (MCM editor, player
+; live path).
+string Function _scratchNs(string nm)
+    if nm != ""
+        return nm
+    endif
+    return _scratchLoadedFor
+EndFunction
+
+; v0.7.2: preset-scoped scalars read by name from the scratch cache
+; (_saveScratchToCache writes them for every loaded preset). Falls back to
+; the script-level _s* value when the preset is not cached.
+float Function _presetTransitionDuration(string nm)
+    if nm != "" && _isScratchCached(nm)
+        return StorageUtil.GetFloatValue(None, "mtf.scratch.cached." + nm + ".transition.duration", 1.0)
+    endif
+    return _sTransitionDuration
+EndFunction
+
+bool Function _presetFadeEnabled(string nm)
+    if nm != "" && _isScratchCached(nm)
+        return StorageUtil.GetIntValue(None, "mtf.scratch.cached." + nm + ".fadeondeath.enabled", 0) > 0
+    endif
+    return _sFadeOnDeathEnabled
+EndFunction
+
+int Function _presetFadeMode(string nm)
+    if nm != "" && _isScratchCached(nm)
+        return StorageUtil.GetIntValue(None, "mtf.scratch.cached." + nm + ".fadeondeath.mode", 0)
+    endif
+    return _sFadeOnDeathMode
+EndFunction
+
+int Function _presetFadeDurationMs(string nm)
+    if nm != "" && _isScratchCached(nm)
+        return StorageUtil.GetIntValue(None, "mtf.scratch.cached." + nm + ".fadeondeath.durationms", 2000)
+    endif
+    return _sFadeOnDeathDurationMs
+EndFunction
+
 ; ── Generalized slot/layer/effect getters ───────────────────────────────────
 ; useScratch=true reads the scratch buffer (NPC preset). false reads the
 ; player-owned cond*/effect* arrays.
-string Function _g_condPluginId(int slot, bool useScratch)
+string Function _g_condPluginId(int slot, bool useScratch, string nm = "")
     if useScratch
         if !_sArraysReady
             return ""
@@ -7619,13 +7669,13 @@ string Function _g_condPluginId(int slot, bool useScratch)
             return ""
         endif
         ; v6: every slot reads from per-preset StorageUtil keys.
-        return _getScratchCondPluginId(slot)
+        return _getScratchCondPluginId(slot, nm)
     endif
     ; Player path: StorageUtil-backed, all slots up to MAX_CONDITIONS().
     return GetCondPluginId(slot)
 EndFunction
 
-int Function _g_condParam(int slot, bool useScratch)
+int Function _g_condParam(int slot, bool useScratch, string nm = "")
     if useScratch
         if !_sArraysReady
             return 0
@@ -7633,7 +7683,7 @@ int Function _g_condParam(int slot, bool useScratch)
         if slot < 0
             return 0
         endif
-        return _getScratchCondParam(slot)
+        return _getScratchCondParam(slot, nm)
     endif
     return GetCondParam(slot)
 EndFunction
@@ -7643,7 +7693,7 @@ EndFunction
 ; (still backed by cooldownMode / cooldownMin or _sCooldownMode / _sCooldownMin).
 ; New _g_coolMin reads StorageUtil per the cool-phase rework.
 
-int Function _g_allowOverride(int slot, bool useScratch)
+int Function _g_allowOverride(int slot, bool useScratch, string nm = "")
     if useScratch
         if !_sArraysReady
             return 1   ; safe default: allow override when scratch not loaded
@@ -7651,12 +7701,12 @@ int Function _g_allowOverride(int slot, bool useScratch)
         if slot < 0
             return 1
         endif
-        return _getScratchAllowOverride(slot)
+        return _getScratchAllowOverride(slot, nm)
     endif
     return GetCondAllowOverride(slot)
 EndFunction
 
-int Function _g_persistMin(int slot, bool useScratch)
+int Function _g_persistMin(int slot, bool useScratch, string nm = "")
     if useScratch
         if !_sArraysReady
             return 0
@@ -7664,19 +7714,19 @@ int Function _g_persistMin(int slot, bool useScratch)
         if slot < 0
             return 0
         endif
-        return _getScratchPersistMin(slot)
+        return _getScratchPersistMin(slot, nm)
     endif
     return GetCondPersistMin(slot)
 EndFunction
 
-int Function _g_coolMin(int slot, bool useScratch)
+int Function _g_coolMin(int slot, bool useScratch, string nm = "")
     if useScratch
-        return _getScratchCoolMin(slot)
+        return _getScratchCoolMin(slot, nm)
     endif
     return _getCoolMin(slot)
 EndFunction
 
-float Function _g_pulseRate(int slot, bool useScratch)
+float Function _g_pulseRate(int slot, bool useScratch, string nm = "")
     if useScratch
         if !_sArraysReady
             return 0.0
@@ -7684,12 +7734,12 @@ float Function _g_pulseRate(int slot, bool useScratch)
         if slot < 0
             return 0.0
         endif
-        return _getScratchPulseRate(slot)
+        return _getScratchPulseRate(slot, nm)
     endif
     return GetCondPulseRate(slot)
 EndFunction
 
-int Function _g_pulseDepth(int slot, bool useScratch)
+int Function _g_pulseDepth(int slot, bool useScratch, string nm = "")
     if useScratch
         if !_sArraysReady
             return 0
@@ -7697,14 +7747,14 @@ int Function _g_pulseDepth(int slot, bool useScratch)
         if slot < 0
             return 0
         endif
-        return _getScratchPulseDepth(slot)
+        return _getScratchPulseDepth(slot, nm)
     endif
     return GetCondPulseDepth(slot)
 EndFunction
 
-float Function _g_pulsePause(int slot, bool useScratch)
+float Function _g_pulsePause(int slot, bool useScratch, string nm = "")
     if useScratch
-        return _getScratchPulsePause(slot)
+        return _getScratchPulsePause(slot, nm)
     endif
     return GetCondPulsePause(slot)
 EndFunction
@@ -7717,9 +7767,9 @@ EndFunction
 ; reads off the scratch buffer, which is hot-loaded for the active preset.
 ; If we ever need a live read, plumb it through MTF.psc next to
 ; GetCondPulsePause.
-float Function _g_transitionDuration(int slot, bool useScratch)
+float Function _g_transitionDuration(int slot, bool useScratch, string nm = "")
     if useScratch
-        return _sTransitionDuration
+        return _presetTransitionDuration(nm)
     endif
     return 0.0
 EndFunction
@@ -7827,7 +7877,7 @@ Function DebugRestorePlayerOverlay()
     Debug.Notification("[MTF] Player overlay restore requested — redraw next tick")
 EndFunction
 
-string Function _g_resolvePackId(int slot, bool useScratch)
+string Function _g_resolvePackId(int slot, bool useScratch, string nm = "")
     if !useScratch
         return ResolveSlotPackId(slot)
     endif
@@ -7835,17 +7885,17 @@ string Function _g_resolvePackId(int slot, bool useScratch)
         return ""
     endif
     if slot < 0
-        return _getScratchCondPackId(0)
+        return _getScratchCondPackId(0, nm)
     endif
     ; v6: empty packId on a non-Default slot still inherits slot 0's pack.
-    string pid = _getScratchCondPackId(slot)
+    string pid = _getScratchCondPackId(slot, nm)
     if pid == "" && slot > 0
-        return _getScratchCondPackId(0)
+        return _getScratchCondPackId(0, nm)
     endif
     return pid
 EndFunction
 
-string Function _g_resolveEntryId(int slot, bool useScratch)
+string Function _g_resolveEntryId(int slot, bool useScratch, string nm = "")
     if !useScratch
         return ResolveSlotEntryId(slot)
     endif
@@ -7853,12 +7903,12 @@ string Function _g_resolveEntryId(int slot, bool useScratch)
         return ""
     endif
     if slot < 0
-        return _getScratchCondEntryId(0)
+        return _getScratchCondEntryId(0, nm)
     endif
-    if slot > 0 && _getScratchCondPackId(slot) == ""
-        return _getScratchCondEntryId(0)
+    if slot > 0 && _getScratchCondPackId(slot, nm) == ""
+        return _getScratchCondEntryId(0, nm)
     endif
-    return _getScratchCondEntryId(slot)
+    return _getScratchCondEntryId(slot, nm)
 EndFunction
 
 ; v0.2.8: _safeLayerIdx retired — the StorageUtil-backed accessors return
@@ -7866,46 +7916,46 @@ EndFunction
 ; side _g_layer* functions decompose flat lidx → (slot, L) and call the
 ; unified accessors. Scratch path still reads the NPC _s* arrays directly
 ; (slot 0..7 only; backend NPC slots have no per-slot visuals).
-int Function _g_layerTint(int lidx, bool useScratch)
+int Function _g_layerTint(int lidx, bool useScratch, string nm = "")
     if useScratch
         if !_sArraysReady || lidx < 0
             return 16777215
         endif
         int maxLs = MAX_LAYERS_PER_SLOT()
-        return _getScratchLayerTint(lidx / maxLs, lidx % maxLs)
+        return _getScratchLayerTint(lidx / maxLs, lidx % maxLs, nm)
     endif
     int maxL = MAX_LAYERS_PER_SLOT()
     return GetCondLayerTint(lidx / maxL, lidx % maxL)
 EndFunction
-int Function _g_layerEmissive(int lidx, bool useScratch)
+int Function _g_layerEmissive(int lidx, bool useScratch, string nm = "")
     if useScratch
         if !_sArraysReady || lidx < 0
             return 16777215
         endif
         int maxLs = MAX_LAYERS_PER_SLOT()
-        return _getScratchLayerEmissive(lidx / maxLs, lidx % maxLs)
+        return _getScratchLayerEmissive(lidx / maxLs, lidx % maxLs, nm)
     endif
     int maxL = MAX_LAYERS_PER_SLOT()
     return GetCondLayerEmissive(lidx / maxL, lidx % maxL)
 EndFunction
-float Function _g_layerEmissiveMult(int lidx, bool useScratch)
+float Function _g_layerEmissiveMult(int lidx, bool useScratch, string nm = "")
     if useScratch
         if !_sArraysReady || lidx < 0
             return 0.0
         endif
         int maxLs = MAX_LAYERS_PER_SLOT()
-        return _getScratchLayerEmissiveMult(lidx / maxLs, lidx % maxLs)
+        return _getScratchLayerEmissiveMult(lidx / maxLs, lidx % maxLs, nm)
     endif
     int maxL = MAX_LAYERS_PER_SLOT()
     return GetCondLayerEmissiveMult(lidx / maxL, lidx % maxL)
 EndFunction
-int Function _g_layerAlpha(int lidx, bool useScratch)
+int Function _g_layerAlpha(int lidx, bool useScratch, string nm = "")
     if useScratch
         if !_sArraysReady || lidx < 0
             return 100
         endif
         int maxLs = MAX_LAYERS_PER_SLOT()
-        return _getScratchLayerAlpha(lidx / maxLs, lidx % maxLs)
+        return _getScratchLayerAlpha(lidx / maxLs, lidx % maxLs, nm)
     endif
     int maxL = MAX_LAYERS_PER_SLOT()
     return GetCondLayerAlpha(lidx / maxL, lidx % maxL)
@@ -8021,7 +8071,7 @@ int Function evaluateTierForActor(Actor target, string presetName, bool useScrat
     ; Pre-scan: lowest-i slot in persist with !allowOverride wins outright.
     int i = 1
     while i <= maxC
-        if _g_condPluginId(i, useScratch) != "" && _g_allowOverride(i, useScratch) == 0
+        if _g_condPluginId(i, useScratch, presetName) != "" && _g_allowOverride(i, useScratch, presetName) == 0
             float persistEndA
             if useScratch
                 persistEndA = _getActorPresetPersistUntil(target, presetName, i)
@@ -8038,7 +8088,7 @@ int Function evaluateTierForActor(Actor target, string presetName, bool useScrat
     ; Normal eval with persist passthrough.
     i = 1
     while i <= maxC
-        string key = _g_condPluginId(i, useScratch)
+        string key = _g_condPluginId(i, useScratch, presetName)
         if key != ""
             float coolEnd
             float persistEnd
@@ -8323,7 +8373,7 @@ bool Function _applyPresetTierChange(Actor target, string name, int prev, int no
             ; just-overridden slot as still-locked.
             if prev > 0
                 _setActorPresetPersistUntil(target, name, prev, 0.0)
-                int coolMins = _g_coolMin(prev, true)
+                int coolMins = _g_coolMin(prev, true, name)
                 if coolMins > 0
                     _setActorPresetCoolUntil(target, name, prev, Utility.GetCurrentGameTime() + (coolMins as float) / 1440.0)
                 endif
@@ -8366,7 +8416,7 @@ bool Function _applyPresetTierChange(Actor target, string name, int prev, int no
             ; with persistMin > 0). Slot will keep winning the per-actor
             ; eval for the persist window regardless of condition.
             if now > 0
-                int persistMins = _g_persistMin(now, true)
+                int persistMins = _g_persistMin(now, true, name)
                 if persistMins > 0
                     _setActorPresetPersistUntil(target, name, now, Utility.GetCurrentGameTime() + (persistMins as float) / 1440.0)
                 endif
@@ -8518,16 +8568,21 @@ Function _rosterAddOrUpdate(Actor a, string name, int tier, float startRT, bool 
     ; texture — entries for other areas paint nothing for this tier
     ; (layerN=0 → ClearActorAt branch) but stay registered so a future
     ; tier whose pack matches THEIR area finds a live entry.
-    string packId  = _g_resolvePackId(tier, true)
-    string entryId = _g_resolveEntryId(tier, true)
+    string packId  = _g_resolvePackId(tier, true, name)
+    string entryId = _g_resolveEntryId(tier, true, name)
     string activeArea = ""
     if packId != "" && packId != "<none>" && entryId != ""
         activeArea = GetPackArea(packId)
     endif
-    float rate  = _g_pulseRate(tier, true)
-    int   depth = _g_pulseDepth(tier, true)
-    Float[] lut = _waveformLUTForTier(tier, true)
-    Float   tDur = _g_transitionDuration(tier, true)
+    float rate  = _g_pulseRate(tier, true, name)
+    int   depth = _g_pulseDepth(tier, true, name)
+    float pause = _g_pulsePause(tier, true, name)
+    Float[] lut = _waveformLUTForTier(tier, true, name)
+    Float   tDur = _g_transitionDuration(tier, true, name)
+    ; v0.7.2: fade-on-death read by preset name (not the shared _sFadeOnDeath*).
+    bool fadeOn    = _presetFadeEnabled(name)
+    int  fadeMode  = _presetFadeMode(name)
+    int  fadeDurMs = _presetFadeDurationMs(name)
     if snapNow
         tDur = 0.0
     endif
@@ -8565,10 +8620,10 @@ Function _rosterAddOrUpdate(Actor a, string name, int tier, float startRT, bool 
                 int L = 0
                 while L < layerN
                     int li = tier * maxL + L
-                    emMults[L]   = _g_layerEmissiveMult(li, true)
-                    tints[L]     = _g_layerTint(li, true)
-                    alphas[L]    = _g_layerAlpha(li, true)
-                    emissives[L] = _g_layerEmissive(li, true)
+                    emMults[L]   = _g_layerEmissiveMult(li, true, name)
+                    tints[L]     = _g_layerTint(li, true, name)
+                    alphas[L]    = _g_layerAlpha(li, true, name)
+                    emissives[L] = _g_layerEmissive(li, true, name)
                     L += 1
                 endwhile
                 ; SetActorPulseWithTransition is a strict superset of
@@ -8576,7 +8631,7 @@ Function _rosterAddOrUpdate(Actor a, string name, int tier, float startRT, bool 
                 ; (instant snap, no cross-fade). Calling it unconditionally
                 ; keeps the C++ side aware of the target alpha/tint/emissive
                 ; at all times — see v0.1.1 design notes preserved below.
-                MTFPulse.SetActorPulseWithTransition(a, rate, depth, _g_pulsePause(tier, true), \
+                MTFPulse.SetActorPulseWithTransition(a, rate, depth, pause, \
                                                      layerN, startRT, emMults, \
                                                      baseSlot, isFemale, lut, \
                                                      tints, alphas, emissives, tDur, \
@@ -8584,10 +8639,10 @@ Function _rosterAddOrUpdate(Actor a, string name, int tier, float startRT, bool 
                 ; v0.1.4 per-preset fade-on-death: arm the fade lane on the
                 ; roster entry. _sFadeOnDeath* state was loaded from the
                 ; scratch-loaded preset's .fadeondeath block by the caller.
-                if _sFadeOnDeathEnabled
-                    MTFPulse.SetActorFade(a, baseSlot, _sFadeOnDeathMode, _sFadeOnDeathDurationMs, areaIdx)
+                if fadeOn
+                    MTFPulse.SetActorFade(a, baseSlot, fadeMode, fadeDurMs, areaIdx)
                     if DebugMode
-                        Debug.Notification("[MTF fade] armed " + a.GetDisplayName() + " area=" + area + " slot=" + baseSlot + " mode=" + _sFadeOnDeathMode)
+                        Debug.Notification("[MTF fade] armed " + a.GetDisplayName() + " area=" + area + " slot=" + baseSlot + " mode=" + fadeMode)
                     endif
                 else
                     MTFPulse.ClearActorFade(a, baseSlot, areaIdx)
