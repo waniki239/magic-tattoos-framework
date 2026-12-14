@@ -725,6 +725,27 @@ Function ArmPostLoadFreeze(float seconds)
     _postLoadFreezeUntilRT = Utility.GetCurrentRealTime() + seconds
 EndFunction
 
+; v0.7.2: post-load work gate. The fixed freeze above assumed the alias's
+; post-load work (ForceReloadVisualCatalogs + postLoadRedrawNow) finishes
+; well inside it. On VMs that run every native on the update thread (Open
+; Papyrus) those hundreds of JsonUtil / StorageUtil / NiOverride calls can
+; take longer than the freeze, so the slow tick started drawing while the
+; pack catalog was still half rebuilt (ForceReloadVisualCatalogs empties it
+; first) and while postLoadRedrawNow was still pushing stored-tier roster
+; entries — the later push won and left the wrong colours on screen. The
+; slow tick now also waits until EndPostLoadWork. The deadline is a safety
+; net in case EndPostLoadWork never runs; BeginPostLoadWork overwrites any
+; value carried in from the save.
+float _postLoadBusyUntilRT = 0.0
+
+Function BeginPostLoadWork()
+    _postLoadBusyUntilRT = Utility.GetCurrentRealTime() + 30.0
+EndFunction
+
+Function EndPostLoadWork()
+    _postLoadBusyUntilRT = 0.0
+EndFunction
+
 Function SetStressN(int n)
 {Set the concurrent-fiber count for the F10 PgDn stress test (MTF_TestRunner).
  Call from the in-game console:
@@ -5105,6 +5126,12 @@ State checkingAroused
                 freezeRemain = 0.05
             endif
             RegisterForSingleUpdate(freezeRemain)
+            return
+        endif
+        ; v0.7.2: also wait for the alias's post-load work (catalog rescan +
+        ; early redraw) to finish. See _postLoadBusyUntilRT.
+        if postLoadNow < _postLoadBusyUntilRT
+            RegisterForSingleUpdate(0.25)
             return
         endif
 
