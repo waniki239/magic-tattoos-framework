@@ -8613,7 +8613,14 @@ Function _processTrackedActorOnce(Actor target)
         return
     endif
     if _getActorSuspended(target)
-        return
+        ; Local fix: re-attach is polled here instead of relying on the PO3
+        ; OnObjectLoaded event (that registration also enables PO3's
+        ; OnObjectUnloaded, which can hand Papyrus a freed actor pointer
+        ; during cell transitions and crash in PackHandle).
+        if !target.Is3DLoaded()
+            return
+        endif
+        _setActorSuspended(target, false)
     endif
     if _getActorKilled(target)
         return

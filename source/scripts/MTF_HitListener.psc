@@ -277,7 +277,13 @@ EndFunction
 
 Function _registerLifecycleEvents()
     PO3_Events_Alias.RegisterForActorKilled(self)
-    PO3_Events_Alias.RegisterForObjectLoaded(self, FORMTYPE_ACTOR())
+    ; Local fix: do NOT register for PO3 object load/unload. PO3 queues the
+    ; unloaded persistent ref as a raw pointer; if the actor is deleted before
+    ; the queued event runs, PackHandle reads freed memory and the game
+    ; crashes. Attach/detach is now handled by polling in
+    ; MTF_MainQuest._processTrackedActorOnce (Is3DLoaded).
+    ; Unregister explicitly: PO3 keeps registrations in the SKSE co-save.
+    PO3_Events_Alias.UnregisterForObjectLoaded(self, FORMTYPE_ACTOR())
 EndFunction
 
 Event OnActorKilled(Actor akVictim, Actor akKiller)
