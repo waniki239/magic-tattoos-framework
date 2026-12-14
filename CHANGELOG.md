@@ -4,6 +4,31 @@ All notable changes to Magic Tattoos Framework are documented here.
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/);
 versions are the Nexus release tags.
 
+## [v0.7.1] — unreleased
+
+### Fixed
+
+- **Stacked presets: tattoo colours occasionally wrong while effects were
+  right.** The scratch cold-loader (`_loadPresetToScratch`) wrote each slot's
+  layer tint / emissive / alpha, pulse, persist and condition mirror through
+  setters keyed on the script-level `_scratchLoadedFor`. The same loop makes
+  cross-script plugin calls (`_condParamIsMenu`, `GetEffectParam*`) that
+  suspend the fiber, so when another preset was bound meanwhile (slow tick,
+  UI apply/save, spells, NPC death, compaction) the remaining slots' colours
+  were written under the *other* preset's name — and then served from its
+  StorageUtil cache, i.e. persisted in the co-save. Effects were unaffected
+  because their writers have been name-threaded since v0.2.12. All
+  `_setScratch*` setters now take the preset name explicitly; the cold
+  loader commits its preset-scoped scalars and re-binds `_scratchLoadedFor`
+  at the end.
+- **Tier change reads after yielding dispatch.** `_applyPresetTierChange`
+  now re-binds scratch after `_deactivateSlotEffectsForActor` and
+  `_activateSlotEffectsForActor` (both suspend on plugin calls) before
+  reading cool/persist minutes and before the roster/overlay colour reads.
+  `evaluateTierForActor` re-binds after each scratch-path condition check.
+- `CACHED_SCRATCH_VERSION` bumped to 7 so caches corrupted by the old loader
+  are rebuilt from the preset JSON once.
+
 ## [v0.7.0] — 2026-07-16
 
 ### Added

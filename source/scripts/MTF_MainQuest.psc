@@ -7158,14 +7158,14 @@ EndFunction
 string Function _getScratchCondPluginId(int slot)
     return StorageUtil.GetStringValue(None, "mtf.scratch.cond.pluginid." + _scratchLoadedFor + "." + slot, "")
 EndFunction
-Function _setScratchCondPluginId(int slot, string v)
-    StorageUtil.SetStringValue(None, "mtf.scratch.cond.pluginid." + _scratchLoadedFor + "." + slot, v)
+Function _setScratchCondPluginId(string nm, int slot, string v)
+    StorageUtil.SetStringValue(None, "mtf.scratch.cond.pluginid." + nm + "." + slot, v)
 EndFunction
 int Function _getScratchCondParam(int slot)
     return StorageUtil.GetIntValue(None, "mtf.scratch.cond.param." + _scratchLoadedFor + "." + slot, 0)
 EndFunction
-Function _setScratchCondParam(int slot, int v)
-    StorageUtil.SetIntValue(None, "mtf.scratch.cond.param." + _scratchLoadedFor + "." + slot, v)
+Function _setScratchCondParam(string nm, int slot, int v)
+    StorageUtil.SetIntValue(None, "mtf.scratch.cond.param." + nm + "." + slot, v)
 EndFunction
 ; v0.2.9 string-id scratch accessors for menu cond params. Per-preset namespaced
 ; just like the int variants above. Read at eval time before calling
@@ -7173,14 +7173,14 @@ EndFunction
 string Function _getScratchCondParamStr(int slot)
     return StorageUtil.GetStringValue(None, "mtf.scratch.cond.param." + _scratchLoadedFor + "." + slot + ".s", "")
 EndFunction
-Function _setScratchCondParamStr(int slot, string v)
-    StorageUtil.SetStringValue(None, "mtf.scratch.cond.param." + _scratchLoadedFor + "." + slot + ".s", v)
+Function _setScratchCondParamStr(string nm, int slot, string v)
+    StorageUtil.SetStringValue(None, "mtf.scratch.cond.param." + nm + "." + slot + ".s", v)
 EndFunction
 string Function _getScratchCondParam2Str(int slot)
     return StorageUtil.GetStringValue(None, "mtf.scratch.cond.param2." + _scratchLoadedFor + "." + slot + ".s", "")
 EndFunction
-Function _setScratchCondParam2Str(int slot, string v)
-    StorageUtil.SetStringValue(None, "mtf.scratch.cond.param2." + _scratchLoadedFor + "." + slot + ".s", v)
+Function _setScratchCondParam2Str(string nm, int slot, string v)
+    StorageUtil.SetStringValue(None, "mtf.scratch.cond.param2." + nm + "." + slot + ".s", v)
 EndFunction
 ; v0.2.9 per-slot display name (scratch path). Mirrors the cond.pluginid pattern;
 ; namespaced by _scratchLoadedFor so each preset keeps its own slot names. Read
@@ -7188,15 +7188,15 @@ EndFunction
 string Function _getScratchCondName(int slot)
     return StorageUtil.GetStringValue(None, "mtf.scratch.cond.name." + _scratchLoadedFor + "." + slot, "")
 EndFunction
-Function _setScratchCondName(int slot, string v)
-    StorageUtil.SetStringValue(None, "mtf.scratch.cond.name." + _scratchLoadedFor + "." + slot, v)
+Function _setScratchCondName(string nm, int slot, string v)
+    StorageUtil.SetStringValue(None, "mtf.scratch.cond.name." + nm + "." + slot, v)
 EndFunction
 
 float Function _getScratchPulsePause(int slot)
     return StorageUtil.GetFloatValue(self, "mtf.scratch.pulse.pause." + _scratchLoadedFor + "." + slot, 0.0)
 EndFunction
-Function _setScratchPulsePause(int slot, float v)
-    StorageUtil.SetFloatValue(self, "mtf.scratch.pulse.pause." + _scratchLoadedFor + "." + slot, v)
+Function _setScratchPulsePause(string nm, int slot, float v)
+    StorageUtil.SetFloatValue(self, "mtf.scratch.pulse.pause." + nm + "." + slot, v)
 EndFunction
 
 ; ── Plan B v2: StorageUtil-backed scratch cache ─────────────────────────────
@@ -7254,8 +7254,15 @@ int Function CACHED_SCRATCH_VERSION() global
  load now writes per-slot cond/layer/pulse/persist for EVERY slot 0..maxC to
  per-preset namespaced scalar keys (not the old length-8 cache lists). v5
  caches predate those scalar keys, so a v5 hit would read empty per-slot
- scratch — bumping forces a one-shot cold rebuild on first access.}
-    return 6
+ scratch — bumping forces a one-shot cold rebuild on first access.
+
+ v7: cold-load race fix (v0.7.1). Before it, a cold load that yielded
+ mid-loop (cross-script plugin calls) could write its per-slot layer
+ colours / pulse / cond mirror under ANOTHER preset's namespace, and the
+ corrupted values were then served from that preset's cache. Bumping
+ discards every cache built by the racy loader so each preset is
+ re-read from its JSON once.}
+    return 7
 EndFunction
 
 ; v0.1.24 scratch-namespaced cool.min accessors. Per-preset (preset name
@@ -7265,8 +7272,8 @@ EndFunction
 int Function _getScratchCoolMin(int slot)
     return StorageUtil.GetIntValue(self, "mtf.scratch.cool.min." + _scratchLoadedFor + "." + slot, 0)
 EndFunction
-Function _setScratchCoolMin(int slot, int v)
-    StorageUtil.SetIntValue(self, "mtf.scratch.cool.min." + _scratchLoadedFor + "." + slot, v)
+Function _setScratchCoolMin(string nm, int slot, int v)
+    StorageUtil.SetIntValue(self, "mtf.scratch.cool.min." + nm + "." + slot, v)
 EndFunction
 
 ; ── v6 full-StorageUtil scratch migration ──────────────────────────────────
@@ -7280,68 +7287,68 @@ EndFunction
 string Function _getScratchCondPackId(int slot)
     return StorageUtil.GetStringValue(None, "mtf.scratch.cond.packid." + _scratchLoadedFor + "." + slot, "")
 EndFunction
-Function _setScratchCondPackId(int slot, string v)
-    StorageUtil.SetStringValue(None, "mtf.scratch.cond.packid." + _scratchLoadedFor + "." + slot, v)
+Function _setScratchCondPackId(string nm, int slot, string v)
+    StorageUtil.SetStringValue(None, "mtf.scratch.cond.packid." + nm + "." + slot, v)
 EndFunction
 string Function _getScratchCondEntryId(int slot)
     return StorageUtil.GetStringValue(None, "mtf.scratch.cond.entryid." + _scratchLoadedFor + "." + slot, "")
 EndFunction
-Function _setScratchCondEntryId(int slot, string v)
-    StorageUtil.SetStringValue(None, "mtf.scratch.cond.entryid." + _scratchLoadedFor + "." + slot, v)
+Function _setScratchCondEntryId(string nm, int slot, string v)
+    StorageUtil.SetStringValue(None, "mtf.scratch.cond.entryid." + nm + "." + slot, v)
 EndFunction
 int Function _getScratchPersistMin(int slot)
     return StorageUtil.GetIntValue(None, "mtf.scratch.persistmin." + _scratchLoadedFor + "." + slot, 0)
 EndFunction
-Function _setScratchPersistMin(int slot, int v)
-    StorageUtil.SetIntValue(None, "mtf.scratch.persistmin." + _scratchLoadedFor + "." + slot, v)
+Function _setScratchPersistMin(string nm, int slot, int v)
+    StorageUtil.SetIntValue(None, "mtf.scratch.persistmin." + nm + "." + slot, v)
 EndFunction
 int Function _getScratchAllowOverride(int slot)
     return StorageUtil.GetIntValue(None, "mtf.scratch.allowoverride." + _scratchLoadedFor + "." + slot, 1)
 EndFunction
-Function _setScratchAllowOverride(int slot, int v)
-    StorageUtil.SetIntValue(None, "mtf.scratch.allowoverride." + _scratchLoadedFor + "." + slot, v)
+Function _setScratchAllowOverride(string nm, int slot, int v)
+    StorageUtil.SetIntValue(None, "mtf.scratch.allowoverride." + nm + "." + slot, v)
 EndFunction
 float Function _getScratchPulseRate(int slot)
     return StorageUtil.GetFloatValue(None, "mtf.scratch.pulse.rate." + _scratchLoadedFor + "." + slot, 0.0)
 EndFunction
-Function _setScratchPulseRate(int slot, float v)
-    StorageUtil.SetFloatValue(None, "mtf.scratch.pulse.rate." + _scratchLoadedFor + "." + slot, v)
+Function _setScratchPulseRate(string nm, int slot, float v)
+    StorageUtil.SetFloatValue(None, "mtf.scratch.pulse.rate." + nm + "." + slot, v)
 EndFunction
 int Function _getScratchPulseDepth(int slot)
     return StorageUtil.GetIntValue(None, "mtf.scratch.pulse.depth." + _scratchLoadedFor + "." + slot, 0)
 EndFunction
-Function _setScratchPulseDepth(int slot, int v)
-    StorageUtil.SetIntValue(None, "mtf.scratch.pulse.depth." + _scratchLoadedFor + "." + slot, v)
+Function _setScratchPulseDepth(string nm, int slot, int v)
+    StorageUtil.SetIntValue(None, "mtf.scratch.pulse.depth." + nm + "." + slot, v)
 EndFunction
 string Function _getScratchWaveform(int slot)
     return StorageUtil.GetStringValue(None, "mtf.scratch.pulse.waveform." + _scratchLoadedFor + "." + slot, "")
 EndFunction
-Function _setScratchWaveform(int slot, string v)
-    StorageUtil.SetStringValue(None, "mtf.scratch.pulse.waveform." + _scratchLoadedFor + "." + slot, v)
+Function _setScratchWaveform(string nm, int slot, string v)
+    StorageUtil.SetStringValue(None, "mtf.scratch.pulse.waveform." + nm + "." + slot, v)
 EndFunction
 int Function _getScratchLayerTint(int slot, int L)
     return StorageUtil.GetIntValue(None, "mtf.scratch.layer.tint." + _scratchLoadedFor + "." + slot + "." + L, 16777215)
 EndFunction
-Function _setScratchLayerTint(int slot, int L, int v)
-    StorageUtil.SetIntValue(None, "mtf.scratch.layer.tint." + _scratchLoadedFor + "." + slot + "." + L, v)
+Function _setScratchLayerTint(string nm, int slot, int L, int v)
+    StorageUtil.SetIntValue(None, "mtf.scratch.layer.tint." + nm + "." + slot + "." + L, v)
 EndFunction
 int Function _getScratchLayerEmissive(int slot, int L)
     return StorageUtil.GetIntValue(None, "mtf.scratch.layer.emissive." + _scratchLoadedFor + "." + slot + "." + L, 16777215)
 EndFunction
-Function _setScratchLayerEmissive(int slot, int L, int v)
-    StorageUtil.SetIntValue(None, "mtf.scratch.layer.emissive." + _scratchLoadedFor + "." + slot + "." + L, v)
+Function _setScratchLayerEmissive(string nm, int slot, int L, int v)
+    StorageUtil.SetIntValue(None, "mtf.scratch.layer.emissive." + nm + "." + slot + "." + L, v)
 EndFunction
 float Function _getScratchLayerEmissiveMult(int slot, int L)
     return StorageUtil.GetFloatValue(None, "mtf.scratch.layer.emult." + _scratchLoadedFor + "." + slot + "." + L, 0.0)
 EndFunction
-Function _setScratchLayerEmissiveMult(int slot, int L, float v)
-    StorageUtil.SetFloatValue(None, "mtf.scratch.layer.emult." + _scratchLoadedFor + "." + slot + "." + L, v)
+Function _setScratchLayerEmissiveMult(string nm, int slot, int L, float v)
+    StorageUtil.SetFloatValue(None, "mtf.scratch.layer.emult." + nm + "." + slot + "." + L, v)
 EndFunction
 int Function _getScratchLayerAlpha(int slot, int L)
     return StorageUtil.GetIntValue(None, "mtf.scratch.layer.alpha." + _scratchLoadedFor + "." + slot + "." + L, 100)
 EndFunction
-Function _setScratchLayerAlpha(int slot, int L, int v)
-    StorageUtil.SetIntValue(None, "mtf.scratch.layer.alpha." + _scratchLoadedFor + "." + slot + "." + L, v)
+Function _setScratchLayerAlpha(string nm, int slot, int L, int v)
+    StorageUtil.SetIntValue(None, "mtf.scratch.layer.alpha." + nm + "." + slot + "." + L, v)
 EndFunction
 
 bool Function _isScratchCached(string name)
@@ -7456,17 +7463,23 @@ bool Function _loadPresetToScratch(string name)
     ; player should be able to track without it feeling snappy). Authors
     ; can speed it up or disable with "transition": { "duration": 0.0 }
     ; at the preset root.
-    _sTransitionDuration = JsonUtil.GetPathFloatValue(f, ".transition.duration", 1.0)
+    ;
+    ; v0.7.1: read into LOCALS, not the script-level _s* scalars. The slot
+    ; loop below makes cross-script plugin calls (_condParamIsMenu,
+    ; pLoadX.GetEffectParam*) that suspend this fiber; another fiber's
+    ; _loadPresetToScratch can run meanwhile and overwrite the _s* scalars
+    ; and _scratchLoadedFor. The locals are committed after the loop.
+    float coldTransitionDuration = JsonUtil.GetPathFloatValue(f, ".transition.duration", 1.0)
 
     ; Per-preset fade-on-death (v0.1.4). Off when block absent.
-    _sFadeOnDeathEnabled    = JsonUtil.GetPathIntValue(f, ".fadeondeath.enabled", 0) > 0
-    _sFadeOnDeathMode       = JsonUtil.GetPathIntValue(f, ".fadeondeath.mode", 0)
-    if _sFadeOnDeathMode < 0 || _sFadeOnDeathMode > 2
-        _sFadeOnDeathMode = 0
+    bool coldFadeEnabled = JsonUtil.GetPathIntValue(f, ".fadeondeath.enabled", 0) > 0
+    int coldFadeMode     = JsonUtil.GetPathIntValue(f, ".fadeondeath.mode", 0)
+    if coldFadeMode < 0 || coldFadeMode > 2
+        coldFadeMode = 0
     endif
-    _sFadeOnDeathDurationMs = JsonUtil.GetPathIntValue(f, ".fadeondeath.durationms", 2000)
-    if _sFadeOnDeathDurationMs < 1
-        _sFadeOnDeathDurationMs = 2000
+    int coldFadeDurationMs = JsonUtil.GetPathIntValue(f, ".fadeondeath.durationms", 2000)
+    if coldFadeDurationMs < 1
+        coldFadeDurationMs = 2000
     endif
     int maxL = MAX_LAYERS_PER_SLOT()
     int maxE = MAX_EFFECTS_PER_SLOT()
@@ -7487,39 +7500,39 @@ bool Function _loadPresetToScratch(string name)
         ; feeds the evaluateTierForActor pre-scan gate. The real multi-condition
         ; AND/OR eval reads the full .cond.items[] array via _slotCondsMetJson.
         string slotCondKey = JsonUtil.GetPathStringValue(f, sp + ".cond.items[0].pluginid", "")
-        _setScratchCondPluginId(s, slotCondKey)
+        _setScratchCondPluginId(name, s, slotCondKey)
         if _condParamIsMenu(slotCondKey)
-            _setScratchCondParamStr(s, JsonUtil.GetPathStringValue(f, sp + ".cond.items[0].param", ""))
-            _setScratchCondParam(s, 0)
+            _setScratchCondParamStr(name, s, JsonUtil.GetPathStringValue(f, sp + ".cond.items[0].param", ""))
+            _setScratchCondParam(name, s, 0)
         else
-            _setScratchCondParam(s, JsonUtil.GetPathIntValue(f, sp + ".cond.items[0].param", 0))
-            _setScratchCondParamStr(s, "")
+            _setScratchCondParam(name, s, JsonUtil.GetPathIntValue(f, sp + ".cond.items[0].param", 0))
+            _setScratchCondParamStr(name, s, "")
         endif
         if _condParam2IsMenu(slotCondKey)
-            _setScratchCondParam2Str(s, JsonUtil.GetPathStringValue(f, sp + ".cond.items[0].param2", ""))
+            _setScratchCondParam2Str(name, s, JsonUtil.GetPathStringValue(f, sp + ".cond.items[0].param2", ""))
         else
-            _setScratchCondParam2Str(s, "")
+            _setScratchCondParam2Str(name, s, "")
         endif
-        _setScratchCondPackId(s,  JsonUtil.GetPathStringValue(f, sp + ".cond.packid",  ""))
-        _setScratchCondEntryId(s, JsonUtil.GetPathStringValue(f, sp + ".cond.entryid", ""))
+        _setScratchCondPackId(name, s,  JsonUtil.GetPathStringValue(f, sp + ".cond.packid",  ""))
+        _setScratchCondEntryId(name, s, JsonUtil.GetPathStringValue(f, sp + ".cond.entryid", ""))
         ; v0.2.9 per-slot display name (MCM consumer only; uniform across slots).
-        _setScratchCondName(s,    JsonUtil.GetPathStringValue(f, sp + ".name", ""))
+        _setScratchCondName(name, s,    JsonUtil.GetPathStringValue(f, sp + ".name", ""))
         ; v0.1.24 cooldown rework — persist.min / persist.allowOverride / cool.min.
         ; Defaults: persistMin=0, allowOverride=1, cool=0.
-        _setScratchPersistMin(s,    JsonUtil.GetPathIntValue(f, sp + ".persist.min", 0))
-        _setScratchAllowOverride(s, JsonUtil.GetPathIntValue(f, sp + ".persist.allowOverride", 1))
-        _setScratchCoolMin(s,       JsonUtil.GetPathIntValue(f, sp + ".cool.min", 0))
-        _setScratchPulseRate(s,  JsonUtil.GetPathFloatValue(f,  sp + ".pulse.rate",   0.0))
-        _setScratchPulseDepth(s, JsonUtil.GetPathIntValue(f,    sp + ".pulse.depth",  0))
-        _setScratchWaveform(s,   JsonUtil.GetPathStringValue(f, sp + ".pulse.waveform", ""))
-        _setScratchPulsePause(s, JsonUtil.GetPathFloatValue(f,  sp + ".pulse.pause",  0.0))
+        _setScratchPersistMin(name, s,    JsonUtil.GetPathIntValue(f, sp + ".persist.min", 0))
+        _setScratchAllowOverride(name, s, JsonUtil.GetPathIntValue(f, sp + ".persist.allowOverride", 1))
+        _setScratchCoolMin(name, s,       JsonUtil.GetPathIntValue(f, sp + ".cool.min", 0))
+        _setScratchPulseRate(name, s,  JsonUtil.GetPathFloatValue(f,  sp + ".pulse.rate",   0.0))
+        _setScratchPulseDepth(name, s, JsonUtil.GetPathIntValue(f,    sp + ".pulse.depth",  0))
+        _setScratchWaveform(name, s,   JsonUtil.GetPathStringValue(f, sp + ".pulse.waveform", ""))
+        _setScratchPulsePause(name, s, JsonUtil.GetPathFloatValue(f,  sp + ".pulse.pause",  0.0))
         int L = 0
         while L < maxL
             string lp = sp + ".layer[" + L + "]"
-            _setScratchLayerTint(s, L,         _readColor(f, lp + ".tint",         16777215))
-            _setScratchLayerEmissive(s, L,     _readColor(f, lp + ".emissive",     16777215))
-            _setScratchLayerEmissiveMult(s, L, JsonUtil.GetPathFloatValue(f, lp + ".emissivemult", 0.0))
-            _setScratchLayerAlpha(s, L,        JsonUtil.GetPathIntValue(f,   lp + ".alpha",        100))
+            _setScratchLayerTint(name, s, L,         _readColor(f, lp + ".tint",         16777215))
+            _setScratchLayerEmissive(name, s, L,     _readColor(f, lp + ".emissive",     16777215))
+            _setScratchLayerEmissiveMult(name, s, L, JsonUtil.GetPathFloatValue(f, lp + ".emissivemult", 0.0))
+            _setScratchLayerAlpha(name, s, L,        JsonUtil.GetPathIntValue(f,   lp + ".alpha",        100))
             L += 1
         endwhile
         ; v0.2.7 perf fast-path: a slot past the MCM cap with an empty pluginId
@@ -7573,10 +7586,19 @@ bool Function _loadPresetToScratch(string name)
         s += 1
     endwhile
 
-    ; _scratchLoadedFor was already set at the top of cold load so the
-    ; namespaced FX writes above resolved correctly. Persist the
-    ; just-loaded scratch into the StorageUtil cache so the next
-    ; _loadPresetToScratch(name) skips the JSON work entirely.
+    ; v0.7.1 race fix: every per-slot write above goes through the
+    ; name-threaded _setScratch*(name, ...) / *ForPreset writers, so a yield
+    ; mid-loop can no longer redirect this preset's colours into whichever
+    ; preset another fiber bound in the meantime (the "effects right,
+    ; colours wrong" bug — the misdirected writes also got persisted into
+    ; the other preset's cache). Re-bind here, with no yield between this
+    ; and the return, so the caller's _g_* reads see THIS preset, then
+    ; commit the preset-scoped scalars and persist the cache.
+    _scratchLoadedFor       = name
+    _sTransitionDuration    = coldTransitionDuration
+    _sFadeOnDeathEnabled    = coldFadeEnabled
+    _sFadeOnDeathMode       = coldFadeMode
+    _sFadeOnDeathDurationMs = coldFadeDurationMs
     _saveScratchToCache(name)
     return true
 EndFunction
@@ -8039,6 +8061,10 @@ int Function evaluateTierForActor(Actor target, string presetName, bool useScrat
                     if _slotCondsMetJson(target, _presetFile(presetName), i)
                         return i
                     endif
+                    ; v0.7.1: checkCondition is a cross-script call that
+                    ; suspends this fiber; re-bind before the next
+                    ; iteration's _g_condPluginId read.
+                    _loadPresetToScratch(presetName)
                 else
                     if _slotCondsMetLive(target, i)
                         return i
@@ -8283,6 +8309,13 @@ bool Function _applyPresetTierChange(Actor target, string name, int prev, int no
     if now != prev
         if prev >= 0
             _deactivateSlotEffectsForActor(target, prev, true, name)
+            ; v0.7.1: effect dispatch makes cross-script calls that suspend
+            ; this fiber; another fiber may have bound a different preset
+            ; into scratch meanwhile. Re-bind before any _g_* read below
+            ; (_g_coolMin here, then the colour / pulse reads in
+            ; _rosterAddOrUpdate and _drawPresetOnActor). Warm re-bind is a
+            ; few StorageUtil reads; same-name is a fast return.
+            _loadPresetToScratch(name)
             ; v0.1.24: on the deactivation edge, clear the slot's persist
             ; timer (any leftover time is discarded) and arm cool if
             ; coolMin > 0. Mirrors the player path in OnUpdate; the persist
@@ -8327,6 +8360,8 @@ bool Function _applyPresetTierChange(Actor target, string name, int prev, int no
         drew = true
         if now >= 0
             _activateSlotEffectsForActor(target, now, true, name)
+            ; v0.7.1: re-bind after the yielding dispatch (see above).
+            _loadPresetToScratch(name)
             ; v0.1.24: arm persist timer on the activation edge (now > 0
             ; with persistMin > 0). Slot will keep winning the per-actor
             ; eval for the persist window regardless of condition.
