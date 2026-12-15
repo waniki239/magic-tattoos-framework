@@ -123,9 +123,6 @@ Event OnPlayerLoadGame()
         ; The 0.5s postLoadRedrawNow kick still fires first as a best-effort
         ; early draw for the case where SKEE happens to be ready sooner.
         hostFreeze.ArmPostLoadFreeze(3.0)
-        ; v0.7.2: the slow tick also waits for OnUpdate's rescan + early
-        ; redraw below (EndPostLoadWork), however long they take.
-        hostFreeze.BeginPostLoadWork()
     endif
 
     _registerLifecycleEvents()
@@ -196,9 +193,6 @@ Event OnUpdate()
             h.ForceReloadVisualCatalogs()
         endif
         h.postLoadRedrawNow()
-        ; v0.7.2: release the slow tick (see MTF_MainQuest._postLoadBusyUntilRT).
-        ; setRedraw() above makes its first eval repaint against the fresh catalog.
-        h.EndPostLoadWork()
     endif
 EndEvent
 

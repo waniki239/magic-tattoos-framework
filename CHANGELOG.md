@@ -24,14 +24,9 @@ versions are the Nexus release tags.
   `_rosterAddOrUpdate`) pass it down. Transition duration and fade-on-death
   for roster entries are read from the preset's scratch cache by name instead
   of the shared `_s*` scalars. No cache format change.
-- **Wrong colours right after loading a save (same VMs).** The post-load
-  freeze (3 s) assumed the alias's post-load work — `ForceReloadVisualCatalogs`
-  (which empties the pack catalog before rebuilding it) and
-  `postLoadRedrawNow` (stored-tier roster push) — finishes inside it. When
-  natives are slower it doesn't, and the slow tick drew against a half-built
-  catalog while `postLoadRedrawNow` was still pushing older roster entries.
-  The slow tick now also waits for `BeginPostLoadWork` / `EndPostLoadWork`
-  (30 s safety deadline).
+  `_computePresetReservedLayers(area, useScratch)` keeps its 2-arg signature
+  because Magic Tattoos UI calls it by name; the per-preset paths use
+  `_computePresetReservedLayersFor(area, useScratch, nm)`.
 
 ## [v0.7.1] — unreleased
 

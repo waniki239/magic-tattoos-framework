@@ -725,27 +725,6 @@ Function ArmPostLoadFreeze(float seconds)
     _postLoadFreezeUntilRT = Utility.GetCurrentRealTime() + seconds
 EndFunction
 
-; v0.7.2: post-load work gate. The fixed freeze above assumed the alias's
-; post-load work (ForceReloadVisualCatalogs + postLoadRedrawNow) finishes
-; well inside it. On VMs that run every native on the update thread (Open
-; Papyrus) those hundreds of JsonUtil / StorageUtil / NiOverride calls can
-; take longer than the freeze, so the slow tick started drawing while the
-; pack catalog was still half rebuilt (ForceReloadVisualCatalogs empties it
-; first) and while postLoadRedrawNow was still pushing stored-tier roster
-; entries — the later push won and left the wrong colours on screen. The
-; slow tick now also waits until EndPostLoadWork. The deadline is a safety
-; net in case EndPostLoadWork never runs; BeginPostLoadWork overwrites any
-; value carried in from the save.
-float _postLoadBusyUntilRT = 0.0
-
-Function BeginPostLoadWork()
-    _postLoadBusyUntilRT = Utility.GetCurrentRealTime() + 30.0
-EndFunction
-
-Function EndPostLoadWork()
-    _postLoadBusyUntilRT = 0.0
-EndFunction
-
 Function SetStressN(int n)
 {Set the concurrent-fiber count for the F10 PgDn stress test (MTF_TestRunner).
  Call from the in-game console:
@@ -5128,12 +5107,6 @@ State checkingAroused
             RegisterForSingleUpdate(freezeRemain)
             return
         endif
-        ; v0.7.2: also wait for the alias's post-load work (catalog rescan +
-        ; early redraw) to finish. See _postLoadBusyUntilRT.
-        if postLoadNow < _postLoadBusyUntilRT
-            RegisterForSingleUpdate(0.25)
-            return
-        endif
 
         if !ModActive
             removeOverlay(PlayerRef)
@@ -5760,7 +5733,13 @@ int Function _playerBaseLayers(string area)
     return maxL
 EndFunction
 
-int Function _computePresetReservedLayers(string area, bool useScratch, string nm = "")
+; v0.7.2: Magic Tattoos UI calls this by name with exactly (area, useScratch)
+; through the VM, so the signature must stay 2-arg. Name-threaded variant below.
+int Function _computePresetReservedLayers(string area, bool useScratch)
+    return _computePresetReservedLayersFor(area, useScratch, "")
+EndFunction
+
+int Function _computePresetReservedLayersFor(string area, bool useScratch, string nm)
 {Reserved slot count for a preset (player cond* arrays or scratch). Same
  algorithm as _playerBaseLayers but reads from the generalized accessors
  so the same code works for NPC scratch and player cond* arrays. Caller
@@ -6779,7 +6758,7 @@ int Function AddAppliedPreset(Actor target, string name)
             ; another mod's).
             base = _findFirstFreeOverlaySlotNPC(target, area)
         endif
-        int want = _computePresetReservedLayers(area, true, name)
+        int want = _computePresetReservedLayersFor(area, true, name)
         wantAny += want
         int reserved = 0
         int free = total - base
