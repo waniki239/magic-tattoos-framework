@@ -723,6 +723,9 @@ float _postLoadFreezeUntilRT = 0.0
 
 Function ArmPostLoadFreeze(float seconds)
     _postLoadFreezeUntilRT = Utility.GetCurrentRealTime() + seconds
+    ; v0.7.3: new session -> per-tier visual records from the save are stale
+    ; (packs may have changed on disk). See _visKey.
+    _bumpVisGen()
 EndFunction
 
 Function SetStressN(int n)
@@ -963,6 +966,7 @@ Function ForceReloadVisualCatalogs()
     visualPackFiles  = new string[32]
     visualPackAreas  = new string[32]
     visualPackCount  = 0
+    _bumpVisGen()  ; v0.7.3: catalog rescan -> rebuild per-tier visual records
 
     int rawCount = 0
     int probedCount = 0
@@ -5069,6 +5073,23 @@ Function _notifyTierChange(int tier)
     Notification(msg)
 EndFunction
 
+; ── Re-evaluate now (v0.7.3) ─────────────────────────────────────────────────
+; For mods that know the moment a condition input changes (e.g. a weight or
+; stance switch): run the next slow-tick eval right away instead of waiting
+; for it. Without this a change is noticed up to one slow tick later, and a
+; tick takes several hundred ms on Open Papyrus. Safe to call any time and
+; as often as needed: it only pulls the next OnUpdate forward; an eval
+; already running finishes and the loop re-arms itself as usual. External
+; mods without a Papyrus dependency on MTF send the MTF_RequestEval mod event
+; instead (MTF_AliasPresetApi forwards it here).
+Function RequestReevaluate()
+    if !ModActive || GetState() != "checkingAroused"
+        return
+    endif
+    _nextSlowRT = 0.0
+    RegisterForSingleUpdate(0.01)
+EndFunction
+
 ; ── Slow-tick re-arm ───────────────────────────────────────────────────────
 ; Re-enter the update-loop state to force OnBeginState, which re-arms the
 ; RegisterForSingleUpdate timer that drives the loop. Saves persist the STATE
@@ -5888,6 +5909,53 @@ function _drawOverlayForActorAt(actor akTarget, int idx, bool useScratch, string
         reservedLayers = total - baseSlot
     endif
     bool isFemale = akTarget.GetLeveledActorBase().GetSex() as bool
+
+    ; v0.7.3: per-tier visual record (see _visKey) + one batched MTFPulse
+    ; stamp. Anything that doesn't work out falls through to the
+    ; field-by-field path below.
+    bool recOk = false
+    int[] rvi
+    string[] rvs
+    if useScratch && nm != ""
+        int rGen = _visGen()
+        int rBuild = _visBuild(nm)
+        string vk = _visKey(nm, idx)
+        rvi = StorageUtil.IntListToArray(None, vk + ".i")
+        float[] rvf = StorageUtil.FloatListToArray(None, vk + ".f")
+        rvs = StorageUtil.StringListToArray(None, vk + ".s")
+        recOk = _visValid(rvi, rvf, rvs, rGen, rBuild)
+        if !recOk
+            _buildVisRecord(nm, idx, rGen, rBuild)
+            rvi = StorageUtil.IntListToArray(None, vk + ".i")
+            rvf = StorageUtil.FloatListToArray(None, vk + ".f")
+            rvs = StorageUtil.StringListToArray(None, vk + ".s")
+            recOk = _visValid(rvi, rvf, rvs, rGen, rBuild)
+        endif
+    endif
+    if recOk
+        int rN = 0
+        if rvi[3] > 0 && rvs[2] != "" && rvs[2] == area
+            rN = rvi[3]
+            if rN > reservedLayers
+                rN = reservedLayers
+            endif
+        endif
+        string[] rTex = Utility.CreateStringArray(rN, "")
+        float[]  rAlpha = Utility.CreateFloatArray(rN, 1.0)
+        int ri = 0
+        while ri < rN
+            rTex[ri] = rvs[3 + ri]
+            rAlpha[ri] = (rvi[7 + ri * 3 + 1] as float) * 0.01
+            ri += 1
+        endwhile
+        NiOverride.AddOverlays(akTarget)
+        if MTFPulse.StampOverlayLayers(akTarget, isFemale, area, baseSlot, reservedLayers, rTex, rAlpha) > 0
+            if !deferApply
+                NiOverride.ApplyNodeOverrides(akTarget)
+            endif
+            return
+        endif
+    endif
 
     string packId  = _g_resolvePackId(idx, useScratch, nm)
     string entryId = _g_resolveEntryId(idx, useScratch, nm)
@@ -8054,6 +8122,9 @@ Function _buildCondTable(string name, string f)
     endif
     string ki = _condTabKey(name) + ".i"
     string ks = _condTabKey(name) + ".s"
+    ; v0.7.3: the preset's scratch data was (re)built -> its per-tier visual
+    ; records are stale.
+    StorageUtil.AdjustIntValue(None, "mtf.scratch.cached." + name + ".build", 1)
     StorageUtil.IntListClear(None, ki)
     StorageUtil.StringListClear(None, ks)
     StorageUtil.IntListAdd(None, ki, -2, true)
@@ -8949,6 +9020,218 @@ Function _rosterRemoveActor(Actor a)
     MTFPulse.ClearActor(a)
 EndFunction
 
+; v0.7.3: per (preset, tier) visual record for the roster push and the draw.
+;
+; Why: a tier change used to resolve everything the roster push and the draw
+; need piece by piece: pack / entry ids, the pack's area, the entry's layer
+; count and textures (each lookup scanning the pack JSON), pulse / transition
+; / fade settings, four colour values per layer, and a 64-sample waveform LUT
+; (64 Math.Cos calls for the default curve) — ~100 native calls. On Open
+; Papyrus each native costs about a frame. The record is built once and read
+; back with five native calls.
+;
+; Valid while both stamps match: the session generation (bumped on every
+; game load and catalog rescan, so packs changed on disk are picked up) and
+; the preset's build counter (bumped by every cold scratch load, i.e. after
+; any preset edit).
+;
+; ints:   [gen, build, depth, layersStored, fadeOn, fadeMode, fadeDurMs,
+;          then per stored layer: tint, alpha, emissive]
+; floats: [rate, pause, transitionDuration, per stored layer: emMult,
+;          then the waveform LUT]
+; strs:   [packId, entryId, activeArea, per stored layer: texture]
+string Function _visKey(string name, int tier)
+    return "mtf.scratch.cached." + name + ".vis." + tier
+EndFunction
+
+Function _bumpVisGen()
+    StorageUtil.AdjustIntValue(None, "mtf.vis.gen", 1)
+EndFunction
+
+bool Function _visValid(int[] vi, float[] vf, string[] vs, int gen, int build)
+    if !vi || !vf || !vs
+        return false
+    endif
+    if vi.Length < 7 || vi[0] != gen || vi[1] != build
+        return false
+    endif
+    int ls = vi[3]
+    if ls < 0 || vi.Length != 7 + ls * 3 || vs.Length != 3 + ls || vf.Length < 3 + ls
+        return false
+    endif
+    return true
+EndFunction
+
+Function _buildVisRecord(string name, int tier, int gen, int build)
+{Caller must have _loadPresetToScratch(name) loaded.}
+    string k = _visKey(name, tier)
+    string packId  = _g_resolvePackId(tier, true, name)
+    string entryId = _g_resolveEntryId(tier, true, name)
+    string activeArea = ""
+    int ls = 0
+    if packId != "" && packId != "<none>" && entryId != ""
+        activeArea = GetPackArea(packId)
+        ls = GetEntryLayerCount(packId, entryId)
+        if ls > MAX_LAYERS_PER_SLOT()
+            ls = MAX_LAYERS_PER_SLOT()
+        endif
+        if ls < 0
+            ls = 0
+        endif
+    endif
+    int maxL = MAX_LAYERS_PER_SLOT()
+    int[] vi = Utility.CreateIntArray(7 + ls * 3, 0)
+    float[] lut = _waveformLUTForTier(tier, true, name)
+    int lutN = 0
+    if lut
+        lutN = lut.Length
+    endif
+    float[] vf = Utility.CreateFloatArray(3 + ls + lutN, 0.0)
+    string[] vs = Utility.CreateStringArray(3 + ls, "")
+    vi[0] = gen
+    vi[1] = build
+    vi[2] = _g_pulseDepth(tier, true, name)
+    vi[3] = ls
+    if _presetFadeEnabled(name)
+        vi[4] = 1
+    endif
+    vi[5] = _presetFadeMode(name)
+    vi[6] = _presetFadeDurationMs(name)
+    vf[0] = _g_pulseRate(tier, true, name)
+    vf[1] = _g_pulsePause(tier, true, name)
+    vf[2] = _g_transitionDuration(tier, true, name)
+    vs[0] = packId
+    vs[1] = entryId
+    vs[2] = activeArea
+    string pf = ""
+    int eIdx = -1
+    if ls > 0
+        pf = _packFileById(packId)
+        eIdx = _findEntryIdx(packId, entryId)
+    endif
+    int L = 0
+    while L < ls
+        int li = tier * maxL + L
+        vi[7 + L * 3]     = _g_layerTint(li, true, name)
+        vi[7 + L * 3 + 1] = _g_layerAlpha(li, true, name)
+        vi[7 + L * 3 + 2] = _g_layerEmissive(li, true, name)
+        vf[3 + L] = _g_layerEmissiveMult(li, true, name)
+        if pf != "" && eIdx >= 0
+            vs[3 + L] = JsonUtil.GetPathStringValue(pf, ".entries[" + eIdx + "].layers[" + L + "].texture", "")
+        endif
+        L += 1
+    endwhile
+    int q = 0
+    while q < lutN
+        vf[3 + ls + q] = lut[q]
+        q += 1
+    endwhile
+    ; ints last: a reader that sees the new gen / build in ints also sees the
+    ; finished floats / strings (single fiber); a torn mix fails _visValid.
+    StorageUtil.FloatListCopy(None, k + ".f", vf)
+    StorageUtil.StringListCopy(None, k + ".s", vs)
+    StorageUtil.IntListCopy(None, k + ".i", vi)
+EndFunction
+
+int Function _visGen()
+    return StorageUtil.GetIntValue(None, "mtf.vis.gen", 0)
+EndFunction
+
+int Function _visBuild(string name)
+    return StorageUtil.GetIntValue(None, "mtf.scratch.cached." + name + ".build", 0)
+EndFunction
+
+bool Function _rosterFromRecord(Actor a, string name, int tier, float startRT, bool snapNow)
+{Record-driven twin of _rosterAddOrUpdate's body. Same calls, same values.}
+    int gen = _visGen()
+    int build = _visBuild(name)
+    string vk = _visKey(name, tier)
+    int[] vi = StorageUtil.IntListToArray(None, vk + ".i")
+    float[] vf = StorageUtil.FloatListToArray(None, vk + ".f")
+    string[] vs = StorageUtil.StringListToArray(None, vk + ".s")
+    if !_visValid(vi, vf, vs, gen, build)
+        _buildVisRecord(name, tier, gen, build)
+        vi = StorageUtil.IntListToArray(None, vk + ".i")
+        vf = StorageUtil.FloatListToArray(None, vk + ".f")
+        vs = StorageUtil.StringListToArray(None, vk + ".s")
+        if !_visValid(vi, vf, vs, gen, build)
+            return false
+        endif
+    endif
+    int depth = vi[2]
+    int ls = vi[3]
+    bool fadeOn = vi[4] == 1
+    int fadeMode = vi[5]
+    int fadeDurMs = vi[6]
+    float rate = vf[0]
+    float pause = vf[1]
+    float tDur = vf[2]
+    if snapNow
+        tDur = 0.0
+    endif
+    string activeArea = vs[2]
+    int lutN = vf.Length - 3 - ls
+    if lutN < 1
+        lutN = 1
+    endif
+    Float[] lut = Utility.CreateFloatArray(lutN, 0.0)
+    int q = 0
+    while q < lutN && 3 + ls + q < vf.Length
+        lut[q] = vf[3 + ls + q]
+        q += 1
+    endwhile
+    bool isFemale = a.GetLeveledActorBase().GetSex() as bool
+
+    string[] parts = _OVERLAY_PARTS()
+    int p = 0
+    while p < parts.Length
+        string area = parts[p]
+        int baseSlot = _getActorPresetBase(a, name, area)
+        if baseSlot >= 0
+            int areaIdx = _areaIndex(area)
+            int layerN = 0
+            if ls > 0 && activeArea != "" && area == activeArea
+                layerN = ls
+                int reserved = _getActorPresetLayers(a, name, area)
+                if layerN > reserved
+                    layerN = reserved
+                endif
+            endif
+            if layerN <= 0
+                MTFPulse.ClearActorAt(a, baseSlot, areaIdx)
+            else
+                Float[] emMults   = Utility.CreateFloatArray(layerN)
+                Int[]   tints     = Utility.CreateIntArray(layerN)
+                Int[]   alphas    = Utility.CreateIntArray(layerN)
+                Int[]   emissives = Utility.CreateIntArray(layerN)
+                int L = 0
+                while L < layerN
+                    tints[L]     = vi[7 + L * 3]
+                    alphas[L]    = vi[7 + L * 3 + 1]
+                    emissives[L] = vi[7 + L * 3 + 2]
+                    emMults[L]   = vf[3 + L]
+                    L += 1
+                endwhile
+                MTFPulse.SetActorPulseWithTransition(a, rate, depth, pause, \
+                                                     layerN, startRT, emMults, \
+                                                     baseSlot, isFemale, lut, \
+                                                     tints, alphas, emissives, tDur, \
+                                                     areaIdx)
+                if fadeOn
+                    MTFPulse.SetActorFade(a, baseSlot, fadeMode, fadeDurMs, areaIdx)
+                    if DebugMode
+                        Debug.Notification("[MTF fade] armed " + a.GetDisplayName() + " area=" + area + " slot=" + baseSlot + " mode=" + fadeMode)
+                    endif
+                else
+                    MTFPulse.ClearActorFade(a, baseSlot, areaIdx)
+                endif
+            endif
+        endif
+        p += 1
+    endwhile
+    return true
+EndFunction
+
 Function _rosterAddOrUpdate(Actor a, string name, int tier, float startRT, bool snapNow = false)
 {Snapshot the preset's tier params and push to the MTFPulse C++ roster,
  keyed by (a, preset's stored base_slot). Caller must have
@@ -8971,6 +9254,11 @@ Function _rosterAddOrUpdate(Actor a, string name, int tier, float startRT, bool 
  once with a single shared transition_start at EndBatch. Nothing extra
  is needed here.}
     if a == None || name == "" || tier < 0 || tier > MAX_CONDITIONS_CACHED()
+        return
+    endif
+    ; v0.7.3: per-tier visual record (see _visKey); field-by-field below is
+    ; the fallback.
+    if _rosterFromRecord(a, name, tier, startRT, snapNow)
         return
     endif
     ; v0.1.17 Phase 3 (multi-area): a preset can paint across multiple area

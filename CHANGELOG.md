@@ -40,6 +40,21 @@ versions are the Nexus release tags.
   - `_findEntryIdx` remembers where an entry sits in its pack (verified with
     one read before use) instead of scanning the pack's entries on every
     layer-count / texture lookup.
+  - Per (preset, tier) visual record: pack / entry / area, the layer textures,
+    per-layer tint / alpha / emissive / em mult, pulse + transition + fade
+    settings and the waveform LUT are resolved once and stored as three
+    StorageUtil lists; the roster push and the draw read them back with ~5
+    native calls instead of ~100 (the default cosine LUT alone was 64
+    Math.Cos calls per push). Rebuilt after any cold scratch load (preset
+    edit) and once per game load / catalog rescan, so pack changes on disk
+    are picked up. The field-by-field path stays as the fallback.
+
+### Added
+
+- `MTF_MainQuest.RequestReevaluate()` and the inbound `MTF_RequestEval` mod
+  event (no args; forwarded by `MTF_AliasPresetApi`): run the next condition
+  eval right away instead of on the next slow tick. For mods that know the
+  moment an input of an MTF condition changes.
 
 ## [v0.7.2] — unreleased
 

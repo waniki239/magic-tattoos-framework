@@ -1,7 +1,7 @@
 Scriptname MTF_AliasPresetApi extends ReferenceAlias
 {Receives MTF_ApplyPreset / MTF_RemovePreset / MTF_RemoveAllPresets /
- MTF_StopAllShaders mod events from external mods and forwards them into
- MTF_MainQuest's Api* dispatch functions. Quest scripts can't
+ MTF_StopAllShaders / MTF_RequestEval mod events from external mods and
+ forwards them into MTF_MainQuest's Api* dispatch functions. Quest scripts can't
  RegisterForModEvent (the native is on Alias/AMF, not Form/Quest), so the
  listener lives here on a ReferenceAlias filled with PlayerRef.
 
@@ -26,6 +26,7 @@ Function _registerAll()
     RegisterForModEvent("MTF_RemovePreset",     "OnRemovePresetEvent")
     RegisterForModEvent("MTF_RemoveAllPresets", "OnRemoveAllPresetsEvent")
     RegisterForModEvent("MTF_StopAllShaders",   "OnStopAllShadersEvent")
+    RegisterForModEvent("MTF_RequestEval",      "OnRequestEvalEvent")
 EndFunction
 
 Function OnApplyPresetEvent(string strArg, float numArg, Form sender)
@@ -71,4 +72,19 @@ Function OnStopAllShadersEvent(string strArg, float numArg, Form sender)
         target = Game.GetPlayer()
     endif
     host.StopAllMtfShadersOn(target)
+EndFunction
+
+; v0.7.3: MTF_RequestEval (no args) -> MainQuest.RequestReevaluate: run the
+; next condition eval now instead of on the next slow tick. Send it right
+; after changing something an MTF condition reads, e.g.
+;   int h = ModEvent.Create("MTF_RequestEval")
+;   if h
+;       ModEvent.Send(h)
+;   endif
+Function OnRequestEvalEvent(string strArg, float numArg, Form sender)
+    MTF_MainQuest host = GetOwningQuest() as MTF_MainQuest
+    if host == None
+        return
+    endif
+    host.RequestReevaluate()
 EndFunction
