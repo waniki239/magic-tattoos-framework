@@ -222,3 +222,16 @@ Int Function GetConfigInt(String key, Int defaultValue) Global Native
 ; NOTE: the change is global to that one MGEF record for the session — only
 ; ever point this at a dedicated marker effect nothing else uses.
 Function SetEffectDescription(MagicEffect mgef, String text) Global Native
+
+; v0.7.3: batched overlay stamp for _drawOverlayForActorAt. Writes the
+; override STORE for [baseSlot, baseSlot + reserved) of `area` in one call:
+; for each i < textures.Length the texture (key 9 / index 0) plus gloss /
+; spec sheen keyed off alphas[i] (0..1); every other reserved slot gets the
+; _clearOverlayDeferred "off" values unless its stored texture is already the
+; blank default. Does NOT apply: the caller still runs one
+; NiOverride.ApplyNodeOverrides. Returns 1 when handled; -1 when the SKEE
+; store API isn't available (legacy RaceMenu); 0 (the Papyrus default) when
+; the installed DLL predates this function. Callers treat <= 0 as "use the
+; Papyrus path".
+Int Function StampOverlayLayers(Actor aktor, Bool isFemale, String area, Int baseSlot, \
+                                Int reserved, String[] textures, Float[] alphas) Global Native

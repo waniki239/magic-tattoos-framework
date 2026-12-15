@@ -4,6 +4,10 @@
 
 #include <SKSE/SKSE.h>
 
+#include <cstring>
+#include <string>
+#include <vector>
+
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -248,6 +252,153 @@ namespace MTFPulse::skee_bridge {
     bool WriteSpecular(RE::Actor* actor, [[maybe_unused]] bool isFemale, const char* nodeName, float spec)
     {
         return WriteProp(actor, nodeName, skee::OverrideParam::kParam_ShaderSpecularStrength, /*isFloat=*/true, spec, 0);
+    }
+
+
+    namespace {
+        // SEH-guarded store calls (v2 ABI only), same pattern as
+        // CallSetNodeProperty_SEH_v2: no unwindable C++ objects in here.
+        static bool CallAddNodeOverride_SEH(
+            skee::IOverrideInterface*             over,
+            skee::TESObjectREFR*                  refr,
+            bool                                  isFemale,
+            const char*                           nodeName,
+            skee::skee_u16                        key,
+            skee::skee_u8                         index,
+            skee::IOverrideInterface::SetVariant& variant) noexcept
+        {
+            __try {
+                over->AddNodeOverride(refr, isFemale, nodeName, key, index, variant);
+                return true;
+            }
+            __except (EXCEPTION_EXECUTE_HANDLER) {
+                return false;
+            }
+        }
+
+        static bool CallGetNodeOverride_SEH(
+            skee::IOverrideInterface*             over,
+            skee::TESObjectREFR*                  refr,
+            bool                                  isFemale,
+            const char*                           nodeName,
+            skee::skee_u16                        key,
+            skee::skee_u8                         index,
+            skee::IOverrideInterface::GetVariant& visitor,
+            bool*                                 outHas) noexcept
+        {
+            __try {
+                *outHas = over->GetNodeOverride(refr, isFemale, nodeName, key, index, visitor);
+                return true;
+            }
+            __except (EXCEPTION_EXECUTE_HANDLER) {
+                return false;
+            }
+        }
+
+        static bool CallHasNodeOverride_SEH(
+            skee::IOverrideInterface* over,
+            skee::TESObjectREFR*      refr,
+            bool                      isFemale,
+            const char*               nodeName,
+            skee::skee_u16            key,
+            skee::skee_u8             index,
+            bool*                     outHas) noexcept
+        {
+            __try {
+                *outHas = over->HasNodeOverride(refr, isFemale, nodeName, key, index);
+                return true;
+            }
+            __except (EXCEPTION_EXECUTE_HANDLER) {
+                return false;
+            }
+        }
+
+        bool IEquals(const std::string& a, const char* b)
+        {
+            const std::size_t n = std::strlen(b);
+            if (a.size() != n) {
+                return false;
+            }
+            for (std::size_t i = 0; i < n; ++i) {
+                char x = a[i];
+                char y = b[i];
+                if (x >= 'A' && x <= 'Z') x = static_cast<char>(x - 'A' + 'a');
+                if (y >= 'A' && y <= 'Z') y = static_cast<char>(y - 'A' + 'a');
+                if (x == '/') x = '\\';
+                if (y == '/') y = '\\';
+                if (x != y) {
+                    return false;
+                }
+            }
+            return true;
+        }
+    }
+
+    std::int32_t StampOverlayLayers(RE::Actor* actor, bool isFemale, const std::string& area,
+                                    std::int32_t baseSlot, std::int32_t reserved,
+                                    const std::vector<std::string>& textures,
+                                    const std::vector<float>& alphas)
+    {
+        if (!g_override) {
+            return -1;  // v1 SKEE (or no SKEE): caller uses the Papyrus path
+        }
+        if (!actor || baseSlot < 0 || reserved <= 0) {
+            return 1;  // nothing to stamp; still "handled"
+        }
+        auto* refr = reinterpret_cast<skee::TESObjectREFR*>(static_cast<RE::TESObjectREFR*>(actor));
+        constexpr const char* kBlankTex = "actors\\character\\overlays\\default.dds";
+        constexpr skee::skee_u8 kAll = skee::OverrideParam::kIndexMax;
+
+        const std::int32_t layerN = static_cast<std::int32_t>(textures.size());
+        auto fail = [&](const std::string& node, int key) {
+            spdlog::error("skee_bridge: store call raised SEH on node='{}' key={} — disabling bridge", node, key);
+            g_override = nullptr;
+            return -1;
+        };
+
+        for (std::int32_t i = 0; i < reserved; ++i) {
+            const std::string node = area + " [ovl" + std::to_string(baseSlot + i) + "]";
+            const char*       nn   = node.c_str();
+            if (i < layerN) {
+                const float alpha = (static_cast<std::size_t>(i) < alphas.size()) ? alphas[static_cast<std::size_t>(i)] : 1.0f;
+                const float sheen = alpha > 0.0f ? 1.0f : 0.0f;
+                skee::StringVariant tex{ textures[static_cast<std::size_t>(i)].c_str() };
+                skee::FloatVariant  gloss{ 5.0f * sheen };
+                skee::FloatVariant  spec{ 1.0f * sheen };
+                if (!CallAddNodeOverride_SEH(g_override, refr, isFemale, nn, skee::OverrideParam::kParam_ShaderTexture, 0, tex)) return fail(node, 9);
+                if (!CallAddNodeOverride_SEH(g_override, refr, isFemale, nn, skee::OverrideParam::kParam_ShaderGlossiness, kAll, gloss)) return fail(node, 2);
+                if (!CallAddNodeOverride_SEH(g_override, refr, isFemale, nn, skee::OverrideParam::kParam_ShaderSpecularStrength, kAll, spec)) return fail(node, 3);
+                continue;
+            }
+            // Unused reserved slot: skip when it is already blank.
+            skee::StringGetter cur;
+            bool               has = false;
+            if (!CallGetNodeOverride_SEH(g_override, refr, isFemale, nn, skee::OverrideParam::kParam_ShaderTexture, 0, cur, &has)) return fail(node, 9);
+            if (has && cur.found && IEquals(cur.value, kBlankTex)) {
+                continue;
+            }
+            skee::StringVariant blank{ kBlankTex };
+            if (!CallAddNodeOverride_SEH(g_override, refr, isFemale, nn, skee::OverrideParam::kParam_ShaderTexture, 0, blank)) return fail(node, 9);
+            bool has1 = false;
+            if (!CallHasNodeOverride_SEH(g_override, refr, isFemale, nn, skee::OverrideParam::kParam_ShaderTexture, 1, &has1)) return fail(node, 9);
+            if (has1) {
+                skee::StringVariant blank1{ kBlankTex };
+                if (!CallAddNodeOverride_SEH(g_override, refr, isFemale, nn, skee::OverrideParam::kParam_ShaderTexture, 1, blank1)) return fail(node, 9);
+            }
+            skee::IntVariant   tint{ 0xFFFFFF };
+            skee::IntVariant   emc{ 0xFFFFFF };
+            skee::FloatVariant zero1{ 0.0f };
+            skee::FloatVariant zero2{ 0.0f };
+            skee::FloatVariant zero3{ 0.0f };
+            skee::FloatVariant zero8{ 0.0f };
+            if (!CallAddNodeOverride_SEH(g_override, refr, isFemale, nn, skee::OverrideParam::kParam_ShaderTintColor, kAll, tint)) return fail(node, 7);
+            if (!CallAddNodeOverride_SEH(g_override, refr, isFemale, nn, skee::OverrideParam::kParam_ShaderEmissiveColor, kAll, emc)) return fail(node, 0);
+            if (!CallAddNodeOverride_SEH(g_override, refr, isFemale, nn, skee::OverrideParam::kParam_ShaderEmissiveMultiple, kAll, zero1)) return fail(node, 1);
+            if (!CallAddNodeOverride_SEH(g_override, refr, isFemale, nn, skee::OverrideParam::kParam_ShaderGlossiness, kAll, zero2)) return fail(node, 2);
+            if (!CallAddNodeOverride_SEH(g_override, refr, isFemale, nn, skee::OverrideParam::kParam_ShaderSpecularStrength, kAll, zero3)) return fail(node, 3);
+            if (!CallAddNodeOverride_SEH(g_override, refr, isFemale, nn, skee::OverrideParam::kParam_ShaderAlpha, kAll, zero8)) return fail(node, 8);
+        }
+        return 1;
     }
 
 }  // namespace MTFPulse::skee_bridge

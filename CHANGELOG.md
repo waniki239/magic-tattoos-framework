@@ -30,8 +30,16 @@ versions are the Nexus release tags.
   - `_drawOverlayForActorAt` no longer reads tint / emissive / em mult per
     layer (Tick-owned, unused by `_applyOverlayDeferred`), and skips clearing a
     reserved slot whose stored texture is already the blank default.
-  - Remaining cost is the roster push + overlay writes (~1 s per changed
-    preset on Open Papyrus); batching those needs a native helper.
+  - New native `MTFPulse.StampOverlayLayers` writes a draw's whole override
+    store set (layer textures + gloss / spec sheen, and the "off" values for
+    unused reserved slots, skipping already-blank ones) in one call instead
+    of 3 NiOverride calls per layer and up to 9 per cleared slot. Same values
+    as the Papyrus path; the caller still does one ApplyNodeOverrides. Needs
+    SKEE's v2 Override interface; with a legacy RaceMenu (v1) or an older
+    MTFPulse.dll the draw falls back to the Papyrus path.
+  - `_findEntryIdx` remembers where an entry sits in its pack (verified with
+    one read before use) instead of scanning the pack's entries on every
+    layer-count / texture lookup.
 
 ## [v0.7.2] — unreleased
 

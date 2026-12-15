@@ -13,6 +13,8 @@
 
 #pragma once
 
+#include <string>
+
 #include <cstddef>
 #include <cstdint>
 
@@ -182,6 +184,32 @@ namespace MTFPulse::skee {
         skee_i32 Int()     override { return _v; }
     private:
         skee_i32 _v;
+    };
+
+    // Concrete SetVariant for a string value (texture paths, key 9). SKEE
+    // copies the string during the call, so a pointer that lives for the
+    // call is enough.
+    class StringVariant : public IOverrideInterface::SetVariant
+    {
+    public:
+        explicit StringVariant(const char* v) noexcept : _v(v) {}
+        Type        GetType() override { return Type::String; }
+        const char* String()  override { return _v; }
+    private:
+        const char* _v;
+    };
+
+    // GetVariant visitor that keeps a string result (and ignores the rest).
+    class StringGetter : public IOverrideInterface::GetVariant
+    {
+    public:
+        void Int(const skee_i32) override {}
+        void Float(const float) override {}
+        void String(const char* str) override { found = true; value = str ? str : ""; }
+        void Bool(const bool) override {}
+        void TextureSet(const BGSTextureSet*) override {}
+        bool        found = false;
+        std::string value;
     };
 
     // ───────────────────────── v1 (legacy) ABI ─────────────────────────

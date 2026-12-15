@@ -1207,10 +1207,21 @@ int Function _findEntryIdx(string packId, string entryId)
     if entryId == ""
         return -1
     endif
+    ; v0.7.3: remember where the entry was found. The linear scan reads one
+    ; JSON id per entry (a frame wait each on Open Papyrus) and runs for the
+    ; layer count and for every layer texture on every draw. The remembered
+    ; index is verified (one read) before use, so a reordered / reloaded pack
+    ; just falls through to the scan and re-learns it.
+    string mk = "mtf.cat.eidx." + packId + "." + entryId
+    int known = StorageUtil.GetIntValue(None, mk, -1)
+    if known >= 0 && GetPackEntryIdAt(packId, known) == entryId
+        return known
+    endif
     int n = GetPackEntryCount(packId)
     int i = 0
     while i < n
         if GetPackEntryIdAt(packId, i) == entryId
+            StorageUtil.SetIntValue(None, mk, i)
             return i
         endif
         i += 1
@@ -5910,6 +5921,31 @@ function _drawOverlayForActorAt(actor akTarget, int idx, bool useScratch, string
     ; even though the override store gets updated. AddOverlays is idempotent
     ; on attached actors and re-creates the sub-nodes if missing.
     NiOverride.AddOverlays(akTarget)
+
+    ; v0.7.3: one MTFPulse call writes every layer + clears the unused
+    ; reserved slots (see MTFPulse.StampOverlayLayers). The entry is looked up
+    ; once here instead of once per layer. <= 0 means the DLL can't (old DLL
+    ; or legacy RaceMenu): fall through to the per-call path below.
+    if layerN > 0 || reservedLayers > 0
+        string[] stTex = Utility.CreateStringArray(layerN, "")
+        float[]  stAlpha = Utility.CreateFloatArray(layerN, 1.0)
+        string pf = _packFileById(packId)
+        int eIdx = _findEntryIdx(packId, entryId)
+        int si = 0
+        while si < layerN
+            if pf != "" && eIdx >= 0
+                stTex[si] = JsonUtil.GetPathStringValue(pf, ".entries[" + eIdx + "].layers[" + si + "].texture", "")
+            endif
+            stAlpha[si] = (_g_layerAlpha(_layerIdx(idx, si), useScratch, nm) as float) * 0.01
+            si += 1
+        endwhile
+        if MTFPulse.StampOverlayLayers(akTarget, isFemale, area, baseSlot, reservedLayers, stTex, stAlpha) > 0
+            if !deferApply
+                NiOverride.ApplyNodeOverrides(akTarget)
+            endif
+            return
+        endif
+    endif
 
     int i = 0
     while i < layerN

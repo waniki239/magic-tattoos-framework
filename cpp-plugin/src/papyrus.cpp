@@ -2,10 +2,12 @@
 #include "config.h"
 #include "log.h"
 #include "pulse_roster.h"
+#include "skee_bridge.h"
 
 #include <string>
 #include <string_view>
 #include <unordered_set>
+#include <vector>
 
 namespace MTFPulse::Papyrus {
 
@@ -550,6 +552,34 @@ namespace MTFPulse::Papyrus {
             mgef->magicItemDescription = text;
         }
 
+        // v0.7.3: batched overlay stamp (see skee_bridge::StampOverlayLayers).
+        // Replaces 3 NiOverride calls per drawn layer and up to 9 per cleared
+        // slot in Papyrus' _drawOverlayForActorAt with one native call: on
+        // VMs that run every native on the update thread (Open Papyrus) each
+        // of those calls cost about a frame. Returns 1 when handled, -1 when the
+        // store API is unavailable; Papyrus then falls back to its per-call path.
+        std::int32_t StampOverlayLayers(
+            RE::StaticFunctionTag*         /*tag*/,
+            RE::Actor*                     actor,
+            bool                           is_female,
+            RE::BSFixedString              area,
+            std::int32_t                   base_slot,
+            std::int32_t                   reserved,
+            std::vector<RE::BSFixedString> textures,
+            std::vector<float>             alphas)
+        {
+            if (!actor) {
+                return 1;
+            }
+            std::vector<std::string> tex;
+            tex.reserve(textures.size());
+            for (const auto& t : textures) {
+                tex.emplace_back(t.c_str() ? t.c_str() : "");
+            }
+            const std::string areaS = area.c_str() ? area.c_str() : "Body";
+            return skee_bridge::StampOverlayLayers(actor, is_female, areaS, base_slot, reserved, tex, alphas);
+        }
+
     }  // namespace
 
     bool Register(RE::BSScript::IVirtualMachine* vm)
@@ -577,6 +607,7 @@ namespace MTFPulse::Papyrus {
         vm->RegisterFunction("TriggerActorFade",  kClassName, TriggerActorFade);
         vm->RegisterFunction("GetConfigInt",      kClassName, GetConfigInt);
         vm->RegisterFunction("SetEffectDescription", kClassName, SetEffectDescription);
+        vm->RegisterFunction("StampOverlayLayers",   kClassName, StampOverlayLayers);
         spdlog::info("Papyrus natives registered under '{}'", kClassName);
         return true;
     }

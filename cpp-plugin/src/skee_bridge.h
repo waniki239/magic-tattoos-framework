@@ -2,6 +2,10 @@
 
 #include <RE/Skyrim.h>
 
+#include <cstdint>
+#include <string>
+#include <vector>
+
 namespace MTFPulse::skee_bridge {
 
     // Handshake with SKEE/NiOverride. Call from the SKSE kPostLoad
@@ -56,5 +60,22 @@ namespace MTFPulse::skee_bridge {
     // em_no_flash, so they stay synced with em throughout the lerp.
     bool WriteGlossiness(RE::Actor* actor, bool isFemale, const char* nodeName, float gloss);
     bool WriteSpecular(RE::Actor* actor, bool isFemale, const char* nodeName, float spec);
+
+
+    // v0.7.3: batched overlay stamp for Papyrus' _drawOverlayForActorAt.
+    // Writes into the SKEE override STORE (AddNodeOverride, like Papyrus'
+    // NiOverride.AddNodeOverride*(..., persist=true)); the caller still runs
+    // one NiOverride.ApplyNodeOverrides afterwards. For layer i < textures:
+    // texture (key 9 / index 0) plus gloss / spec sheen keyed off alpha. For
+    // the rest of [baseSlot, baseSlot + reserved): the same "off" values as
+    // Papyrus' _clearOverlayDeferred, skipped when the stored texture is
+    // already the blank default. Returns 1 when handled, or -1 when the
+    // store API isn't available (legacy v1 SKEE) so the caller can fall back
+    // to the per-call Papyrus path. (A DLL without this native returns the
+    // Papyrus default 0, which callers also treat as "fall back".)
+    std::int32_t StampOverlayLayers(RE::Actor* actor, bool isFemale, const std::string& area,
+                                    std::int32_t baseSlot, std::int32_t reserved,
+                                    const std::vector<std::string>& textures,
+                                    const std::vector<float>& alphas);
 
 }  // namespace MTFPulse::skee_bridge
