@@ -5915,15 +5915,22 @@ function _drawOverlayForActorAt(actor akTarget, int idx, bool useScratch, string
     while i < layerN
         int lidx     = _layerIdx(idx, i)
         string tex   = GetEntryLayerTexture(packId, entryId, i)
-        int tint     = _g_layerTint(lidx, useScratch, nm)
-        int emissive = _g_layerEmissive(lidx, useScratch, nm)
-        float emMult = _g_layerEmissiveMult(lidx, useScratch, nm)
+        ; v0.7.3: tint / emissive / em mult are Tick-owned and unused by
+        ; _applyOverlayDeferred (see its docstring); only alpha is read here.
         float alpha  = (_g_layerAlpha(lidx, useScratch, nm) as float) * 0.01
-        _applyOverlayDeferred(akTarget, isFemale, area, baseSlot + i, tex, tint, emissive, emMult, alpha)
+        _applyOverlayDeferred(akTarget, isFemale, area, baseSlot + i, tex, 0, 0, 0.0, alpha)
         i += 1
     endwhile
+    ; v0.7.3: a reserved slot this tier doesn't use is usually already
+    ; cleared (the previous tier didn't use it either). Clearing costs 8-9
+    ; NiOverride calls; checking the stored texture costs 1. A slot whose
+    ; stored texture is already the blank default shows nothing, so skip it.
+    string blankTex = "actors\\character\\overlays\\default.dds"
     while i < reservedLayers
-        _clearOverlayDeferred(akTarget, isFemale, area, baseSlot + i)
+        string clrNode = area + " [ovl" + (baseSlot + i) + "]"
+        if NiOverride.GetNodeOverrideString(akTarget, isFemale, clrNode, 9, 0) != blankTex
+            _clearOverlayDeferred(akTarget, isFemale, area, baseSlot + i)
+        endif
         i += 1
     endwhile
     if !deferApply
@@ -7546,11 +7553,17 @@ bool Function _loadPresetToScratch(string name)
         ; the inner effect loop. MCM-cap slots (0..mcmCap) iterate unconditionally
         ; so stale bindings from a previously-loaded preset get cleared.
         bool runEffectLoop = (s <= mcmCap) || (slotCondKey != "")
+        int[] boundFx = Utility.CreateIntArray(maxE, 0)
+        int boundFxN = 0
         int e = 0
         while runEffectLoop && e < maxE
             string ep = sp + ".effect[" + e + "]"
             string effKey = JsonUtil.GetPathStringValue(f, ep + ".key", "")
             _writeFxKeyForPreset(s, e, true, name, effKey)
+            if effKey != ""
+                boundFx[boundFxN] = e
+                boundFxN += 1
+            endif
             ; v0.2.1: uniform paramN load. Walk 1..5, fall back to the bound
             ; effect's declared default when the preset omits a paramN key.
             ; v0.2.9/v0.3.x: menu + text params read as string, sliders as int.
@@ -7589,6 +7602,7 @@ bool Function _loadPresetToScratch(string name)
             endwhile
             e += 1
         endwhile
+        _writeBoundFxList(name, s, boundFx, boundFxN)
         s += 1
     endwhile
 
@@ -7600,6 +7614,7 @@ bool Function _loadPresetToScratch(string name)
     ; the other preset's cache). Re-bind here, with no yield between this
     ; and the return, so the caller's _g_* reads see THIS preset, then
     ; commit the preset-scoped scalars and persist the cache.
+    _buildCondTable(name, f)
     _scratchLoadedFor       = name
     _sTransitionDuration    = coldTransitionDuration
     _sFadeOnDeathEnabled    = coldFadeEnabled
@@ -7972,6 +7987,222 @@ EndFunction
 ; directly with the natural (slot, idx) shape instead of a flat fxIdx.
 
 ; ── Generalized eval + effect dispatch ──────────────────────────────────────
+; v0.7.3: compact per-preset condition table for the slow-tick pre-eval.
+;
+; Why: _quickEvalCondsFromJson read every slot's conditions straight from the
+; preset JSON on every slow tick (7 JsonUtil reads per condition, plus
+; PathCount / op / allowOverride), then resolved the plugin and the condition
+; index for every condition (a GetPluginId call per registered plugin and a
+; GetConditionId call per condition of that plugin). On VMs that run every
+; native on the update thread (Open Papyrus) each of those calls waits for a
+; frame window, so two 20-slot presets cost 1.5-3.4 s per tick. That delayed
+; tier changes by seconds and, because the scan itself took seconds, the
+; actor's state could change half-way through it and pick an in-between tier.
+;
+; The table is built once per cold scratch load and read back with two list
+; reads per tick. It is only trusted while the preset's scratch cache is
+; current (SavePreset / the UI invalidate it; the next cold load rebuilds the
+; table before it stamps the cache version).
+;
+; Layout. ints: [-2 marker] then per configured slot (1..N, ascending):
+;   slot, op, allowOverride, persistMin, coolMin, nItems,
+;   then nItems x (param, param2, param3)
+; strs: per condition item: key, paramStr, param2Str, param3Str
+string Function _condTabKey(string name)
+    return "mtf.scratch.cached." + name + ".condtab"
+EndFunction
+
+Function _buildCondTable(string name, string f)
+    if name == ""
+        return
+    endif
+    string ki = _condTabKey(name) + ".i"
+    string ks = _condTabKey(name) + ".s"
+    StorageUtil.IntListClear(None, ki)
+    StorageUtil.StringListClear(None, ks)
+    StorageUtil.IntListAdd(None, ki, -2, true)
+    int maxC = MAX_CONDITIONS()
+    int s = 1
+    while s <= maxC
+        string sp = ".slot[" + s + "]"
+        string k0 = JsonUtil.GetPathStringValue(f, sp + ".cond.items[0].pluginid", "")
+        if k0 != ""
+            int n = JsonUtil.PathCount(f, sp + ".cond.items")
+            if n < 0
+                n = 0
+            endif
+            StorageUtil.IntListAdd(None, ki, s, true)
+            StorageUtil.IntListAdd(None, ki, JsonUtil.GetPathIntValue(f, sp + ".cond.op", 0), true)
+            StorageUtil.IntListAdd(None, ki, JsonUtil.GetPathIntValue(f, sp + ".persist.allowOverride", 1), true)
+            StorageUtil.IntListAdd(None, ki, JsonUtil.GetPathIntValue(f, sp + ".persist.min", 0), true)
+            StorageUtil.IntListAdd(None, ki, JsonUtil.GetPathIntValue(f, sp + ".cool.min", 0), true)
+            StorageUtil.IntListAdd(None, ki, n, true)
+            int j = 0
+            while j < n
+                string ip = sp + ".cond.items[" + j + "]"
+                StorageUtil.IntListAdd(None, ki, JsonUtil.GetPathIntValue(f, ip + ".param", 0), true)
+                StorageUtil.IntListAdd(None, ki, JsonUtil.GetPathIntValue(f, ip + ".param2", 0), true)
+                StorageUtil.IntListAdd(None, ki, JsonUtil.GetPathIntValue(f, ip + ".param3", 0), true)
+                StorageUtil.StringListAdd(None, ks, JsonUtil.GetPathStringValue(f, ip + ".pluginid", ""), true)
+                StorageUtil.StringListAdd(None, ks, JsonUtil.GetPathStringValue(f, ip + ".param", ""), true)
+                StorageUtil.StringListAdd(None, ks, JsonUtil.GetPathStringValue(f, ip + ".param2", ""), true)
+                StorageUtil.StringListAdd(None, ks, JsonUtil.GetPathStringValue(f, ip + ".param3", ""), true)
+                j += 1
+            endwhile
+        endif
+        s += 1
+    endwhile
+EndFunction
+
+bool Function _condTableValid(int[] ti, string[] ts)
+{True when the table parses exactly: marker first, every slot record fully
+ present, and one 4-string group per condition item.}
+    if !ti
+        return false
+    endif
+    int tiN = ti.Length
+    if tiN < 1 || ti[0] != -2
+        return false
+    endif
+    int tsN = 0
+    if ts
+        tsN = ts.Length
+    endif
+    int p = 1
+    int items = 0
+    while p < tiN
+        if p + 5 >= tiN
+            return false
+        endif
+        int nIt = ti[p + 5]
+        if nIt < 0
+            return false
+        endif
+        items += nIt
+        p += 6 + nIt * 3
+    endwhile
+    return p == tiN && tsN == items * 4
+EndFunction
+
+int Function _quickEvalFromTable(Actor target, string presetName, int[] ti, string[] ts, float now)
+{Table-driven twin of the JSON scan in _quickEvalCondsFromJson: same slot
+ order, same pre-scan / cool / persist / AND-OR rules. Plugin and condition
+ lookups are memoised per call, so presets that reuse one condition across
+ many slots resolve it once. persist / cool timers are only read for slots
+ that configure them (they are only ever armed when persistMin / coolMin > 0).}
+    int maxC = MAX_CONDITIONS_CACHED()
+    int tiN = ti.Length
+    int tsN = 0
+    if ts
+        tsN = ts.Length
+    endif
+
+    ; Pre-scan: lowest slot in persist with !allowOverride wins outright.
+    int p = 1
+    while p + 5 < tiN
+        int sl = ti[p]
+        int nIt = ti[p + 5]
+        if sl >= 1 && sl <= maxC && ti[p + 2] == 0 && ti[p + 3] > 0
+            if now < _getActorPresetPersistUntil(target, presetName, sl)
+                return sl
+            endif
+        endif
+        p += 6 + nIt * 3
+    endwhile
+
+    string[] mKey = new string[16]
+    MTF_Plugin[] mPlug = new MTF_Plugin[16]
+    string[] mCid = new string[16]
+    int mN = 0
+
+    p = 1
+    int q = 0  ; index into ts (4 strings per item)
+    while p + 5 < tiN
+        int sl2 = ti[p]
+        int op = ti[p + 1]
+        int persistMin = ti[p + 3]
+        int coolMin = ti[p + 4]
+        int nIt2 = ti[p + 5]
+        int itemBase = p + 6
+        int strBase = q
+        p += 6 + nIt2 * 3
+        q += nIt2 * 4
+        if sl2 >= 1 && sl2 <= maxC && nIt2 > 0
+            bool coolOk = true
+            if coolMin > 0
+                coolOk = now >= _getActorPresetCoolUntil(target, presetName, sl2)
+            endif
+            if coolOk
+                if persistMin > 0 && now < _getActorPresetPersistUntil(target, presetName, sl2)
+                    return sl2
+                endif
+                ; AND (op 0) / OR (op 1) over the slot's conditions, short-circuit.
+                bool slotMet = (op == 0)
+                int j = 0
+                while j < nIt2
+                    int si = strBase + j * 4
+                    int ii = itemBase + j * 3
+                    bool met = false
+                    if si + 3 < tsN
+                        string key = ts[si]
+                        if key != ""
+                            int m = mKey.Find(key)
+                            if m < 0 || m >= mN
+                                MTF_Plugin rp = ResolvePluginByKey(key)
+                                string cid = ""
+                                if rp != None
+                                    int cidx = _condIdxFor(rp, _keyItemId(key))
+                                    if cidx >= 0
+                                        cid = rp.GetConditionId(cidx)
+                                    endif
+                                endif
+                                if mN < 16
+                                    mKey[mN] = key
+                                    mPlug[mN] = rp
+                                    mCid[mN] = cid
+                                    m = mN
+                                    mN += 1
+                                else
+                                    m = -1
+                                    if cid != ""
+                                        met = _checkResolvedCond(target, rp, cid, ti[ii], ti[ii + 1], ti[ii + 2], ts[si + 1], ts[si + 2], ts[si + 3])
+                                    endif
+                                endif
+                            endif
+                            if m >= 0 && mPlug[m] != None && mCid[m] != ""
+                                met = _checkResolvedCond(target, mPlug[m], mCid[m], ti[ii], ti[ii + 1], ti[ii + 2], ts[si + 1], ts[si + 2], ts[si + 3])
+                            endif
+                        endif
+                    endif
+                    if op == 0 && !met
+                        slotMet = false
+                        j = nIt2
+                    elseif op == 1 && met
+                        slotMet = true
+                        j = nIt2
+                    else
+                        j += 1
+                    endif
+                endwhile
+                if slotMet
+                    return sl2
+                endif
+            endif
+        endif
+    endwhile
+    return 0
+EndFunction
+
+bool Function _checkResolvedCond(Actor target, MTF_Plugin p, string cid, int paramInt, int param2Int, int param3Int, string paramStr, string param2Str, string param3Str)
+{_checkOneCond with the plugin and condition id already resolved.}
+    _setEvalParam2(param2Int)
+    _setEvalParam3(param3Int)
+    _setEvalParamStr(paramStr)
+    _setEvalParam2Str(param2Str)
+    _setEvalParam3Str(param3Str)
+    return p.checkCondition(target, paramInt, cid)
+EndFunction
+
 int Function _quickEvalCondsFromJson(Actor target, string presetName)
 {Fast scratch-free tier evaluator. Reads cond.pluginid / cond.param /
  persist.* / cool.* directly from the preset JSON, dispatches
@@ -8001,6 +8232,23 @@ int Function _quickEvalCondsFromJson(Actor target, string presetName)
         return 0
     endif
     float now = Utility.GetCurrentGameTime()
+
+    ; v0.7.3 fast path: compact condition table (see _condTabKey).
+    if _isScratchCached(presetName)
+        string ck = _condTabKey(presetName)
+        int[] ti = StorageUtil.IntListToArray(None, ck + ".i")
+        string[] ts = StorageUtil.StringListToArray(None, ck + ".s")
+        if !_condTableValid(ti, ts)
+            ; Missing (cache built before the table existed) or torn by a
+            ; concurrent rebuild: rebuild once, else use the JSON scan below.
+            _buildCondTable(presetName, f)
+            ti = StorageUtil.IntListToArray(None, ck + ".i")
+            ts = StorageUtil.StringListToArray(None, ck + ".s")
+        endif
+        if _condTableValid(ti, ts)
+            return _quickEvalFromTable(target, presetName, ti, ts, now)
+        endif
+    endif
 
     ; v0.2.7: scan up to MAX_CONDITIONS() instead of the old MCM-cap hardcode.
     ; Backend slots (s > MAX_CONDITIONS_MCM) live in the JSON beyond the
@@ -8133,6 +8381,63 @@ int Function evaluateTierForActor(Actor target, string presetName, bool useScrat
     return 0
 EndFunction
 
+; v0.7.3: per (preset, slot) list of the effect rows that hold an effect.
+; Layout: [count, row, row, ...]. Written by the cold scratch load; only
+; trusted while the preset's scratch cache is current, and only for the
+; per-preset scratch path (useScratch && presetName != ""). Lets the
+; activate / deactivate / per-tick effect passes read 1 + k keys instead of
+; all MAX_EFFECTS_PER_SLOT rows.
+string Function _boundFxKey(string name, int slot)
+    return "mtf.scratch.cached." + name + ".fx." + slot
+EndFunction
+
+Function _writeBoundFxList(string name, int slot, int[] rows, int n)
+    if name == ""
+        return
+    endif
+    string k = _boundFxKey(name, slot)
+    StorageUtil.IntListClear(None, k)
+    StorageUtil.IntListAdd(None, k, n, true)
+    int j = 0
+    while j < n
+        StorageUtil.IntListAdd(None, k, rows[j], true)
+        j += 1
+    endwhile
+EndFunction
+
+int[] Function _boundFxList(int slot, bool useScratch, string presetName)
+{Returns the validated list, or [-1] when the caller must scan (never a
+ None array, so callers can index [0] without a log line).}
+    int[] scanAll = new int[1]
+    scanAll[0] = -1
+    if !useScratch || presetName == "" || !_isScratchCached(presetName)
+        return scanAll
+    endif
+    int[] l = StorageUtil.IntListToArray(None, _boundFxKey(presetName, slot))
+    if !l || l.Length < 1 || l[0] < 0 || l.Length != l[0] + 1
+        return scanAll
+    endif
+    return l
+EndFunction
+
+Function _backfillBoundFxList(int slot, bool useScratch, string presetName, string[] keys)
+{Write the list from a full scan, for caches built before the list existed.}
+    if !useScratch || presetName == "" || !_isScratchCached(presetName)
+        return
+    endif
+    int[] rows = Utility.CreateIntArray(keys.Length, 0)
+    int n = 0
+    int e = 0
+    while e < keys.Length
+        if keys[e] != ""
+            rows[n] = e
+            n += 1
+        endif
+        e += 1
+    endwhile
+    _writeBoundFxList(presetName, slot, rows, n)
+EndFunction
+
 Function _activateSlotEffectsForActor(Actor target, int slot, bool useScratch, string presetName = "")
 {`presetName` lets the dispatch resolve the actor's actual base overlay
  slot via _getActorPresetBase. NPCs (and stacked player presets) need
@@ -8160,12 +8465,34 @@ Function _activateSlotEffectsForActor(Actor target, int slot, bool useScratch, s
     int[]    params  = Utility.CreateIntArray(maxE, 0)
     int[]    params2 = Utility.CreateIntArray(maxE, 0)
     int e = 0
-    while e < maxE
-        keys[e]    = _readFxKeyForPreset(slot, e, useScratch, presetName)
-        params[e]  = _readFxParamNForPreset(slot, e, 1, useScratch, presetName)
-        params2[e] = _readFxParamNForPreset(slot, e, 2, useScratch, presetName)
-        e += 1
-    endwhile
+    ; v0.7.3: read only the rows that hold an effect (list built by the cold
+    ; scratch load); fall back to the full 0..maxE scan when there is no list.
+    ; Every read is a native call, i.e. a frame wait on Open Papyrus.
+    int[] fxList = _boundFxList(slot, useScratch, presetName)
+    if fxList[0] >= 0
+        int fi = 1
+        while fi < fxList.Length
+            int fe = fxList[fi]
+            if fe >= 0 && fe < maxE
+                keys[fe] = _readFxKeyForPreset(slot, fe, useScratch, presetName)
+                if keys[fe] != ""
+                    params[fe]  = _readFxParamNForPreset(slot, fe, 1, useScratch, presetName)
+                    params2[fe] = _readFxParamNForPreset(slot, fe, 2, useScratch, presetName)
+                endif
+            endif
+            fi += 1
+        endwhile
+    else
+        while e < maxE
+            keys[e]    = _readFxKeyForPreset(slot, e, useScratch, presetName)
+            if keys[e] != ""
+                params[e]  = _readFxParamNForPreset(slot, e, 1, useScratch, presetName)
+                params2[e] = _readFxParamNForPreset(slot, e, 2, useScratch, presetName)
+            endif
+            e += 1
+        endwhile
+        _backfillBoundFxList(slot, useScratch, presetName, keys)
+    endif
     e = 0
     while e < maxE
         string key = keys[e]
@@ -8212,12 +8539,34 @@ Function _deactivateSlotEffectsForActor(Actor target, int slot, bool useScratch,
     int[]    params  = Utility.CreateIntArray(maxE, 0)
     int[]    params2 = Utility.CreateIntArray(maxE, 0)
     int e = 0
-    while e < maxE
-        keys[e]    = _readFxKeyForPreset(slot, e, useScratch, presetName)
-        params[e]  = _readFxParamNForPreset(slot, e, 1, useScratch, presetName)
-        params2[e] = _readFxParamNForPreset(slot, e, 2, useScratch, presetName)
-        e += 1
-    endwhile
+    ; v0.7.3: read only the rows that hold an effect (list built by the cold
+    ; scratch load); fall back to the full 0..maxE scan when there is no list.
+    ; Every read is a native call, i.e. a frame wait on Open Papyrus.
+    int[] fxList = _boundFxList(slot, useScratch, presetName)
+    if fxList[0] >= 0
+        int fi = 1
+        while fi < fxList.Length
+            int fe = fxList[fi]
+            if fe >= 0 && fe < maxE
+                keys[fe] = _readFxKeyForPreset(slot, fe, useScratch, presetName)
+                if keys[fe] != ""
+                    params[fe]  = _readFxParamNForPreset(slot, fe, 1, useScratch, presetName)
+                    params2[fe] = _readFxParamNForPreset(slot, fe, 2, useScratch, presetName)
+                endif
+            endif
+            fi += 1
+        endwhile
+    else
+        while e < maxE
+            keys[e]    = _readFxKeyForPreset(slot, e, useScratch, presetName)
+            if keys[e] != ""
+                params[e]  = _readFxParamNForPreset(slot, e, 1, useScratch, presetName)
+                params2[e] = _readFxParamNForPreset(slot, e, 2, useScratch, presetName)
+            endif
+            e += 1
+        endwhile
+        _backfillBoundFxList(slot, useScratch, presetName, keys)
+    endif
     e = 0
     while e < maxE
         string key = keys[e]
@@ -8248,12 +8597,34 @@ Function _tickSlotEffectsForActor(Actor target, int slot, bool useScratch, strin
     int[]    params  = Utility.CreateIntArray(maxE, 0)
     int[]    params2 = Utility.CreateIntArray(maxE, 0)
     int e = 0
-    while e < maxE
-        keys[e]    = _readFxKeyForPreset(slot, e, useScratch, presetName)
-        params[e]  = _readFxParamNForPreset(slot, e, 1, useScratch, presetName)
-        params2[e] = _readFxParamNForPreset(slot, e, 2, useScratch, presetName)
-        e += 1
-    endwhile
+    ; v0.7.3: read only the rows that hold an effect (list built by the cold
+    ; scratch load); fall back to the full 0..maxE scan when there is no list.
+    ; Every read is a native call, i.e. a frame wait on Open Papyrus.
+    int[] fxList = _boundFxList(slot, useScratch, presetName)
+    if fxList[0] >= 0
+        int fi = 1
+        while fi < fxList.Length
+            int fe = fxList[fi]
+            if fe >= 0 && fe < maxE
+                keys[fe] = _readFxKeyForPreset(slot, fe, useScratch, presetName)
+                if keys[fe] != ""
+                    params[fe]  = _readFxParamNForPreset(slot, fe, 1, useScratch, presetName)
+                    params2[fe] = _readFxParamNForPreset(slot, fe, 2, useScratch, presetName)
+                endif
+            endif
+            fi += 1
+        endwhile
+    else
+        while e < maxE
+            keys[e]    = _readFxKeyForPreset(slot, e, useScratch, presetName)
+            if keys[e] != ""
+                params[e]  = _readFxParamNForPreset(slot, e, 1, useScratch, presetName)
+                params2[e] = _readFxParamNForPreset(slot, e, 2, useScratch, presetName)
+            endif
+            e += 1
+        endwhile
+        _backfillBoundFxList(slot, useScratch, presetName, keys)
+    endif
     e = 0
     while e < maxE
         ; v0.2.13 race fix: re-verify the preset is still tracked on this

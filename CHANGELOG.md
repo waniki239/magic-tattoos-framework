@@ -4,6 +4,35 @@ All notable changes to Magic Tattoos Framework are documented here.
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/);
 versions are the Nexus release tags.
 
+## [v0.7.3] — unreleased
+
+### Changed
+
+- **Faster tier switching on VMs that run natives on the update thread
+  (Open Papyrus).** There every StorageUtil / JsonUtil / NiOverride call waits
+  for a frame window, so the cost of a tier switch is the number of native
+  calls, not their work. Measured with two 20-slot stacked presets: the
+  slow-tick pre-eval took 0.9-3.4 s per tick, the switch lagged ~3 s, and the
+  scan was slow enough that the actor's state could change half-way through
+  it (a 0 -> 95 weight change briefly showed tier 13 / 7 before tier 2).
+  - Pre-eval (`_quickEvalCondsFromJson`) now reads a compact per-preset
+    condition table (two list reads) built at cold scratch load, instead of
+    7 JsonUtil reads per condition plus a full plugin / condition-index search
+    per condition. Plugin lookups are memoised per call; persist / cool timers
+    are only read for slots that configure them. Same slot order and rules as
+    the JSON scan, which stays as the fallback. Caches built before this
+    version get their table on first use. Pre-eval: 0.2-0.6 s; no more
+    in-between tiers.
+  - Effect activate / deactivate / per-tick passes read only the effect rows
+    that hold an effect (per-slot list written at cold load, back-filled from
+    a full scan for older caches) instead of all `MAX_EFFECTS_PER_SLOT` rows,
+    and skip param reads for empty rows.
+  - `_drawOverlayForActorAt` no longer reads tint / emissive / em mult per
+    layer (Tick-owned, unused by `_applyOverlayDeferred`), and skips clearing a
+    reserved slot whose stored texture is already the blank default.
+  - Remaining cost is the roster push + overlay writes (~1 s per changed
+    preset on Open Papyrus); batching those needs a native helper.
+
 ## [v0.7.2] — unreleased
 
 ### Fixed
